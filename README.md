@@ -125,6 +125,8 @@ Workflow `.github/workflows/ci.yml`:
 - Chạy kiểm tra frontend/backend trên `dev`, `staging`, `main` và pull request
   vào các nhánh này.
 - `dev` chỉ kiểm tra và build image CI-local.
+- Image core được đóng gói từ JAR đã qua `mvnw verify`, không build Maven lần
+  hai trong Docker.
 - Push lên `staging` hoặc `main` sau khi CI thành công sẽ publish hai image GHCR
   với tag theo commit `sha-<commit>`.
 - `staging` cập nhật tag trong `qlnt-deploy:deploy/development`; `main` cập nhật

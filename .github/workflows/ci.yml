@@ -55,6 +55,13 @@ jobs:
           export APP_JWT_SECRET="$(openssl rand -base64 48)"
           export APP_ADMIN_PASSWORD="$(openssl rand -hex 24)"
           ./mvnw -B -ntp verify
+      - name: Upload verified application JAR
+        uses: actions/upload-artifact@v7
+        with:
+          name: core-jar
+          path: services/core/target/*.jar
+          if-no-files-found: error
+          retention-days: 1
 
   web:
     name: Web - verify
@@ -92,6 +99,11 @@ jobs:
       packages: write
     steps:
       - uses: actions/checkout@v7
+      - name: Download verified application JAR
+        uses: actions/download-artifact@v8
+        with:
+          name: core-jar
+          path: services/core/target
       - uses: docker/setup-buildx-action@v4
       - name: Log in to GitHub Container Registry
         if: github.event_name == 'push' && (github.ref_name == 'staging' || github.ref_name == 'main')
@@ -104,7 +116,7 @@ jobs:
         uses: docker/build-push-action@v7
         with:
           context: services/core
-          file: services/core/Dockerfile
+          file: services/core/Dockerfile.ci
           push: ${{ github.event_name == 'push' && (github.ref_name == 'staging' || github.ref_name == 'main') }}
           load: ${{ !(github.event_name == 'push' && (github.ref_name == 'staging' || github.ref_name == 'main')) }}
           tags: ghcr.io/qtuanph-devops/qlnt-core:sha-${{ github.sha }}
