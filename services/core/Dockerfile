@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1
 
-FROM maven:3.9.6-eclipse-temurin-17 AS build
+FROM maven:3.10.2-eclipse-temurin-17 AS build
 WORKDIR /app
 COPY . .
 RUN mvn -B clean package -DskipTests

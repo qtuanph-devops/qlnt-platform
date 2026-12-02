@@ -35,7 +35,7 @@ README mô tả vai trò, chưa có code.
 ## Công nghệ
 
 - Backend: Java 17, Spring Boot 3.4, Maven
-- Frontend: React 18, Node.js 20
+- Frontend: React 18, Node.js 26 LTS
 - Database: MySQL 8
 - Cache: Redis (optional)
 - Deploy: Helm + Rancher/Kubernetes
@@ -97,7 +97,7 @@ Không commit secret thật vào repo. Danh sách biến cần khai báo trong R
 ```bash
 cd apps/web
 cp .env.example .env
-npm install
+npm ci --legacy-peer-deps
 npm start
 ```
 
@@ -122,15 +122,19 @@ Khi tách microservice, nên chuyển sang Flyway/Liquibase.
 
 Workflow `.github/workflows/ci.yml`:
 
-- Phát hiện thay đổi trong `apps/web` và `services/core`.
-- Build frontend.
-- Build backend.
-- Build Docker image.
-- Push image lên GHCR khi merge/push vào `main`:
-  - `ghcr.io/qtuanph-devops/qlnt-core`
-  - `ghcr.io/qtuanph-devops/qlnt-web`
+- Chạy kiểm tra frontend/backend trên `dev`, `staging`, `main` và pull request
+  vào các nhánh này.
+- `dev` chỉ kiểm tra và build image CI-local.
+- Push lên `staging` hoặc `main` sau khi CI thành công sẽ publish hai image GHCR
+  với tag theo commit `sha-<commit>`.
+- `staging` cập nhật tag trong `qlnt-deploy:deploy/development`; `main` cập nhật
+  `qlnt-deploy:deploy/production`. Workflow mở và merge PR để ghi tag.
+- Cần repository secret `DEPLOY_REPO_TOKEN` là fine-grained PAT có quyền
+  Contents và Pull requests read/write trên riêng `qlnt-deploy`. GHCR publish
+  dùng `GITHUB_TOKEN` với quyền `packages: write`.
+- Bảo vệ `staging` và `main` bằng PR; `dev` cho phép push trực tiếp.
 
-Khi thêm service mới, thêm path filter và job tương ứng trong workflow.
+Khi thêm service mới, thêm verify và Docker build tương ứng trong workflow.
 
 ## Deploy
 
