@@ -124,6 +124,9 @@ Workflow `.github/workflows/ci.yml`:
 
 - Chạy kiểm tra frontend/backend trên `dev`, `staging`, `main` và pull request
   vào các nhánh này.
+- Chỉ chạy verify và Docker build cho service có file thay đổi. Sửa workflow CI
+  sẽ chạy cả hai service; staging/production chỉ cập nhật Helm chart tương ứng
+  với image vừa build.
 - `dev` chỉ kiểm tra và build image CI-local.
 - Image core được đóng gói từ JAR đã qua `mvnw verify`, không build Maven lần
   hai trong Docker.
@@ -138,7 +141,8 @@ Workflow `.github/workflows/ci.yml`:
   dùng `GITHUB_TOKEN` với quyền `packages: write`.
 - Bảo vệ `staging` và `main` bằng PR; `dev` cho phép push trực tiếp.
 
-Khi thêm service mới, thêm verify và Docker build tương ứng trong workflow.
+Khi thêm service mới, thêm path filter, verify, Docker build và cập nhật Helm
+chart tương ứng trong workflow.
 
 ## Deploy
 

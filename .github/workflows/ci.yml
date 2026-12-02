@@ -19,7 +19,28 @@ permissions:
   pull-requests: read
 
 jobs:
+  changes:
+    name: Detect changed services
+    runs-on: ubuntu-latest
+    outputs:
+      core: ${{ steps.filter.outputs.core }}
+      web: ${{ steps.filter.outputs.web }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dorny/paths-filter@v3
+        id: filter
+        with:
+          filters: |
+            core:
+              - 'services/core/**'
+              - '.github/workflows/ci.yml'
+            web:
+              - 'apps/web/**'
+              - '.github/workflows/ci.yml'
+
   core:
+    needs: changes
+    if: needs.changes.outputs.core == 'true'
     name: Core API - verify
     runs-on: ubuntu-latest
     timeout-minutes: 25
@@ -67,6 +88,8 @@ jobs:
           retention-days: 1
 
   web:
+    needs: changes
+    if: needs.changes.outputs.web == 'true'
     name: Web - verify
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -94,7 +117,8 @@ jobs:
 
   docker-core:
     name: Core API - Docker
-    needs: [core, web]
+    needs: [changes, core]
+    if: needs.changes.outputs.core == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -135,7 +159,8 @@ jobs:
 
   docker-web:
     name: Web - Docker
-    needs: [core, web]
+    needs: [changes, web]
+    if: needs.changes.outputs.web == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -172,8 +197,17 @@ jobs:
 
   update-deploy-chart:
     name: Update deployment chart tag
-    needs: [docker-core, docker-web]
-    if: github.event_name == 'push' && (github.ref_name == 'staging' || github.ref_name == 'main')
+    needs: [changes, core, web, docker-core, docker-web]
+    if: >-
+      always() &&
+      github.event_name == 'push' &&
+      (github.ref_name == 'staging' || github.ref_name == 'main') &&
+      needs.changes.result == 'success' &&
+      (needs.changes.outputs.core != 'true' ||
+        (needs.core.result == 'success' && needs.docker-core.result == 'success')) &&
+      (needs.changes.outputs.web != 'true' ||
+        (needs.web.result == 'success' && needs.docker-web.result == 'success')) &&
+      (needs.changes.outputs.core == 'true' || needs.changes.outputs.web == 'true')
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -181,6 +215,8 @@ jobs:
     env:
       DEPLOY_BRANCH: ${{ github.ref_name == 'main' && 'deploy/production' || 'deploy/development' }}
       UPDATE_BRANCH: automation/${{ github.ref_name }}-${{ github.sha }}
+      CHANGED_CORE: ${{ needs.changes.outputs.core }}
+      CHANGED_WEB: ${{ needs.changes.outputs.web }}
     steps:
       - name: Prepare Helm image tag
         run: echo "IMAGE_TAG=${IMAGE_PREFIX}-${GITHUB_SHA:0:12}" >> "$GITHUB_ENV"
@@ -202,7 +238,13 @@ jobs:
           from pathlib import Path
 
           tag = os.environ["IMAGE_TAG"]
-          for chart in ("core", "web"):
+          changed_services = {
+              "core": os.environ["CHANGED_CORE"] == "true",
+              "web": os.environ["CHANGED_WEB"] == "true",
+          }
+          for chart, changed in changed_services.items():
+              if not changed:
+                  continue
               path = Path("helm-charts") / chart / "values.yaml"
               content = path.read_text()
               updated, count = re.subn(r"(?m)^  tag:.*$", f'  tag: "{tag}"', content)
