@@ -35,7 +35,7 @@ README mô tả vai trò, chưa có code.
 ## Công nghệ
 
 - Backend: Java 17, Spring Boot 3.4, Maven
-- Frontend: React 18, Node.js 20
+- Frontend: React 18, Node.js 26 LTS
 - Database: MySQL 8
 - Cache: Redis (optional)
 - Deploy: Helm + Rancher/Kubernetes
@@ -97,7 +97,7 @@ Không commit secret thật vào repo. Danh sách biến cần khai báo trong R
 ```bash
 cd apps/web
 cp .env.example .env
-npm install
+npm ci --legacy-peer-deps
 npm start
 ```
 
@@ -122,15 +122,29 @@ Khi tách microservice, nên chuyển sang Flyway/Liquibase.
 
 Workflow `.github/workflows/ci.yml`:
 
-- Phát hiện thay đổi trong `apps/web` và `services/core`.
-- Build frontend.
-- Build backend.
-- Build Docker image.
-- Push image lên GHCR khi merge/push vào `main`:
-  - `ghcr.io/qtuanph-devops/qlnt-core`
-  - `ghcr.io/qtuanph-devops/qlnt-web`
+- Chạy kiểm tra frontend/backend trên `dev`, `staging`, `main` và pull request
+  vào các nhánh này.
+- Chỉ chạy verify và Docker build cho service có file thay đổi. Sửa workflow CI
+  sẽ chạy cả hai service; staging/production chỉ cập nhật Helm chart tương ứng
+  với image vừa build.
+- `dev` chỉ kiểm tra và build image CI-local.
+- Image core được đóng gói từ JAR đã qua `mvnw verify`, không build Maven lần
+  hai trong Docker.
+- Push lên `staging` hoặc `main` sau khi CI thành công sẽ publish hai image GHCR
+  với tag bất biến theo môi trường và 12 ký tự đầu của commit SHA:
+  `staging-<short-sha>` hoặc `production-<short-sha>`. Pull request/dev chỉ build
+  image CI-local với tag `sha-<short-sha>`.
+- `staging` cập nhật tag trong `qlnt-deploy:deploy/development`; `main` cập nhật
+  `qlnt-deploy:deploy/production`. Workflow mở và merge PR để ghi tag.
+- Cần GitHub App được cài riêng trên `qlnt-deploy`, với quyền repository
+  Contents và Pull requests read/write. Lưu `DEPLOY_APP_ID` (App ID dạng số) và
+  `DEPLOY_APP_PRIVATE_KEY` thành repository secrets trong `qlnt-platform`;
+  workflow tạo installation token ngắn hạn. GHCR publish dùng `GITHUB_TOKEN`
+  với quyền `packages: write`.
+- Bảo vệ `staging` và `main` bằng PR; `dev` cho phép push trực tiếp.
 
-Khi thêm service mới, thêm path filter và job tương ứng trong workflow.
+Khi thêm service mới, thêm path filter, verify, Docker build và cập nhật Helm
+chart tương ứng trong workflow.
 
 ## Deploy
 

@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1
 
-FROM node:20-bookworm-slim AS build
+FROM node:26-bookworm-slim AS build
 WORKDIR /app
 
 # React embeds REACT_APP_* variables at build time. The value must be the public
@@ -10,16 +10,15 @@ ENV REACT_APP_API_BASE_URL=${REACT_APP_API_BASE_URL}
 ENV CI=false
 ENV GENERATE_SOURCEMAP=false
 
-COPY package.json ./
+COPY package.json package-lock.json ./
 
-# There is no package-lock.json in the repository, so npm ci cannot be used.
 # --ignore-scripts keeps the image build from running package lifecycle hooks.
-RUN npm install --no-audit --no-fund --legacy-peer-deps --ignore-scripts
+RUN npm ci --no-audit --no-fund --legacy-peer-deps --ignore-scripts
 
 COPY . .
 RUN npm run build
 
-FROM nginxinc/nginx-unprivileged:1.27-alpine
+FROM nginxinc/nginx-unprivileged:1.30-alpine
 COPY nginx.conf /etc/nginx/conf.d/default.conf
 COPY --from=build /app/build /usr/share/nginx/html
 
