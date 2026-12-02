@@ -128,7 +128,9 @@ Workflow `.github/workflows/ci.yml`:
 - Image core được đóng gói từ JAR đã qua `mvnw verify`, không build Maven lần
   hai trong Docker.
 - Push lên `staging` hoặc `main` sau khi CI thành công sẽ publish hai image GHCR
-  với tag theo commit `sha-<commit>`.
+  với tag bất biến theo môi trường và 12 ký tự đầu của commit SHA:
+  `staging-<short-sha>` hoặc `production-<short-sha>`. Pull request/dev chỉ build
+  image CI-local với tag `sha-<short-sha>`.
 - `staging` cập nhật tag trong `qlnt-deploy:deploy/development`; `main` cập nhật
   `qlnt-deploy:deploy/production`. Workflow mở và merge PR để ghi tag.
 - Cần repository secret `DEPLOY_REPO_TOKEN` là fine-grained PAT có quyền

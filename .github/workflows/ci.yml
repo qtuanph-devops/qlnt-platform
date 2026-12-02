@@ -11,6 +11,9 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
+env:
+  IMAGE_PREFIX: ${{ github.ref_name == 'main' && 'production' || github.ref_name == 'staging' && 'staging' || 'sha' }}
+
 permissions:
   contents: read
   pull-requests: read
@@ -112,6 +115,9 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Prepare image tag
+        id: image-tag
+        run: echo "value=${IMAGE_PREFIX}-${GITHUB_SHA:0:12}" >> "$GITHUB_OUTPUT"
       - name: Build image
         uses: docker/build-push-action@v7
         with:
@@ -120,7 +126,7 @@ jobs:
           target: prebuilt
           push: ${{ github.event_name == 'push' && (github.ref_name == 'staging' || github.ref_name == 'main') }}
           load: ${{ !(github.event_name == 'push' && (github.ref_name == 'staging' || github.ref_name == 'main')) }}
-          tags: ghcr.io/qtuanph-devops/qlnt-core:sha-${{ github.sha }}
+          tags: ghcr.io/qtuanph-devops/qlnt-core:${{ steps.image-tag.outputs.value }}
           labels: |
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
             org.opencontainers.image.revision=${{ github.sha }}
@@ -145,6 +151,9 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Prepare image tag
+        id: image-tag
+        run: echo "value=${IMAGE_PREFIX}-${GITHUB_SHA:0:12}" >> "$GITHUB_OUTPUT"
       - name: Build image
         uses: docker/build-push-action@v7
         with:
@@ -152,7 +161,7 @@ jobs:
           file: apps/web/Dockerfile
           push: ${{ github.event_name == 'push' && (github.ref_name == 'staging' || github.ref_name == 'main') }}
           load: ${{ !(github.event_name == 'push' && (github.ref_name == 'staging' || github.ref_name == 'main')) }}
-          tags: ghcr.io/qtuanph-devops/qlnt-web:sha-${{ github.sha }}
+          tags: ghcr.io/qtuanph-devops/qlnt-web:${{ steps.image-tag.outputs.value }}
           labels: |
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
             org.opencontainers.image.revision=${{ github.sha }}
@@ -170,10 +179,11 @@ jobs:
     permissions:
       contents: read
     env:
-      IMAGE_TAG: sha-${{ github.sha }}
       DEPLOY_BRANCH: ${{ github.ref_name == 'main' && 'deploy/production' || 'deploy/development' }}
       UPDATE_BRANCH: automation/${{ github.ref_name }}-${{ github.sha }}
     steps:
+      - name: Prepare Helm image tag
+        run: echo "IMAGE_TAG=${IMAGE_PREFIX}-${GITHUB_SHA:0:12}" >> "$GITHUB_ENV"
       - name: Check out deployment branch
         uses: actions/checkout@v7
         with:
