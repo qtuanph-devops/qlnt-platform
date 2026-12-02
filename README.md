@@ -136,9 +136,11 @@ Workflow `.github/workflows/ci.yml`:
   image CI-local với tag `sha-<short-sha>`.
 - `staging` cập nhật tag trong `qlnt-deploy:deploy/development`; `main` cập nhật
   `qlnt-deploy:deploy/production`. Workflow mở và merge PR để ghi tag.
-- Cần repository secret `DEPLOY_REPO_TOKEN` là fine-grained PAT có quyền
-  Contents và Pull requests read/write trên riêng `qlnt-deploy`. GHCR publish
-  dùng `GITHUB_TOKEN` với quyền `packages: write`.
+- Cần GitHub App được cài riêng trên `qlnt-deploy`, với quyền repository
+  Contents và Pull requests read/write. Lưu `DEPLOY_APP_ID` (App ID dạng số) và
+  `DEPLOY_APP_PRIVATE_KEY` thành repository secrets trong `qlnt-platform`;
+  workflow tạo installation token ngắn hạn. GHCR publish dùng `GITHUB_TOKEN`
+  với quyền `packages: write`.
 - Bảo vệ `staging` và `main` bằng PR; `dev` cho phép push trực tiếp.
 
 Khi thêm service mới, thêm path filter, verify, Docker build và cập nhật Helm
