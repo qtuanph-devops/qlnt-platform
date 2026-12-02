@@ -116,7 +116,8 @@ jobs:
         uses: docker/build-push-action@v7
         with:
           context: services/core
-          file: services/core/Dockerfile.ci
+          file: services/core/Dockerfile
+          target: prebuilt
           push: ${{ github.event_name == 'push' && (github.ref_name == 'staging' || github.ref_name == 'main') }}
           load: ${{ !(github.event_name == 'push' && (github.ref_name == 'staging' || github.ref_name == 'main')) }}
           tags: ghcr.io/qtuanph-devops/qlnt-core:sha-${{ github.sha }}
