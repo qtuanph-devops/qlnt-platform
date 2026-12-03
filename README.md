@@ -125,22 +125,19 @@ Workflow `.github/workflows/ci.yml`:
 - Chạy kiểm tra frontend/backend trên `dev`, `staging`, `main` và pull request
   vào các nhánh này.
 - Chỉ chạy verify và Docker build cho service có file thay đổi. Thay đổi workflow
-  hoặc `scripts/ci/` chạy verify cả hai service cùng unit test cho automation,
-  nhưng không publish image nếu code service không đổi.
+  CI sẽ chạy verify cả hai service.
 - `dev` chỉ kiểm tra và build image CI-local.
 - Image core được đóng gói từ JAR đã qua `mvnw verify`, không build Maven lần
   hai trong Docker.
 - Frontend được test/build một lần; chính artifact đã verify được đóng gói vào
   image qua cùng một Dockerfile. Frontend API URL trong verify và image giống nhau.
-- Push lên `staging` publish image với tag bất biến
+- Push lên `staging` build/publish image với tag theo commit
   `staging-<12-ky-tu-SHA>` và cập nhật chart service đã đổi trong
   `qlnt-deploy:deploy/development`.
-- Merge PR từ `staging` vào `main` đợi staging publish/sync xong, rồi retag đúng
-  image digest đã kiểm thử thành `production-<12-ky-tu-SHA>`. Không build lại
-  production image; chart production chỉ đổi cho service đã promote.
+- Push lên `main` build/publish image production riêng với tag
+  `production-<12-ky-tu-SHA>` và cập nhật chart service đã đổi trong
+  `qlnt-deploy:deploy/production`.
 - Pull request và `dev` build image CI-local với tag `sha-<12-ky-tu-SHA>`.
-- Release jobs không bị hủy bởi push tiếp theo; Helm sync có kiểm tra ancestry
-  để tránh áp dụng tag cũ sau tag mới.
 - Cần GitHub App được cài riêng trên `qlnt-deploy`, với quyền repository
   Contents và Pull requests read/write. Lưu `DEPLOY_APP_CLIENT_ID` thành
   repository variable và `DEPLOY_APP_PRIVATE_KEY` thành repository secret trong
