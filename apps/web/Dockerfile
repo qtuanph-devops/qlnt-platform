@@ -12,9 +12,10 @@ CMD ["nginx", "-g", "daemon off;"]
 FROM node:26-bookworm-slim AS build
 WORKDIR /app
 
-# React embeds REACT_APP_* variables at build time. The value must be the public
-# URL of the backend/ingress, e.g. https://app.example.com (no trailing slash).
-ARG REACT_APP_API_BASE_URL=https://app.example.com
+# React embeds REACT_APP_* variables at build time. Empty means same-origin:
+# the browser calls /api on the host that serves the app, so the image can be
+# deployed to any domain without rebuilding.
+ARG REACT_APP_API_BASE_URL=
 ENV REACT_APP_API_BASE_URL=${REACT_APP_API_BASE_URL}
 ENV CI=false
 ENV GENERATE_SOURCEMAP=false

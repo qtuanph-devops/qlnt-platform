@@ -1,6 +1,9 @@
 import axios from 'axios';
 
-const API_URL = process.env.REACT_APP_API_BASE_URL ? process.env.REACT_APP_API_BASE_URL + '/api' : 'http://localhost:9090/api';
+// Same-origin by default: the browser calls /api on whatever host serves the app.
+// Set REACT_APP_API_BASE_URL only when the API lives on a different origin.
+const API_BASE_URL = process.env.REACT_APP_API_BASE_URL || '';
+const API_URL = `${API_BASE_URL}/api`;
 
 // Cấu hình cơ bản cho axios
 const api = axios.create({
