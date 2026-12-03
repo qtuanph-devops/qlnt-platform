@@ -5,11 +5,8 @@ on:
     branches: [dev, staging, main]
   pull_request:
     branches: [dev, staging, main]
+    types: [opened, synchronize, reopened, closed]
   workflow_dispatch:
-
-concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
 
 env:
   IMAGE_PREFIX: ${{ github.ref_name == 'main' && 'production' || github.ref_name == 'staging' && 'staging' || 'sha' }}
@@ -27,7 +24,7 @@ jobs:
       web: ${{ steps.filter.outputs.web }}
     steps:
       - uses: actions/checkout@v7
-      - uses: dorny/paths-filter@v3
+      - uses: dorny/paths-filter@v4
         id: filter
         with:
           filters: |
@@ -40,7 +37,7 @@ jobs:
 
   core:
     needs: changes
-    if: needs.changes.outputs.core == 'true'
+    if: needs.changes.outputs.core == 'true' && github.event.action != 'closed'
     name: Core API - verify
     runs-on: ubuntu-latest
     timeout-minutes: 25
@@ -89,13 +86,16 @@ jobs:
 
   web:
     needs: changes
-    if: needs.changes.outputs.web == 'true'
+    if: needs.changes.outputs.web == 'true' && github.event.action != 'closed'
     name: Web - verify
     runs-on: ubuntu-latest
     timeout-minutes: 20
     defaults:
       run:
         working-directory: apps/web
+    env:
+      REACT_APP_API_BASE_URL: ${{ vars.REACT_APP_API_BASE_URL || 'https://app.example.com' }}
+      GENERATE_SOURCEMAP: false
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -106,19 +106,28 @@ jobs:
       - name: Install dependencies
         run: npm ci --no-audit --no-fund --legacy-peer-deps
       - name: Test
-        run: npm test -- --watchAll=false --passWithNoTests
+        run: npm test -- --watchAll=false
         env:
           CI: true
       - name: Build
         run: npm run build
         env:
           CI: false
-          GENERATE_SOURCEMAP: false
+      - name: Upload verified web build
+        uses: actions/upload-artifact@v7
+        with:
+          name: web-build
+          path: apps/web/build/
+          if-no-files-found: error
+          retention-days: 1
 
   docker-core:
     name: Core API - Docker
     needs: [changes, core]
-    if: needs.changes.outputs.core == 'true'
+    if: >-
+      needs.changes.outputs.core == 'true' &&
+      github.event.action != 'closed' &&
+      !(github.event_name == 'push' && github.ref_name == 'main')
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -148,19 +157,22 @@ jobs:
           context: services/core
           file: services/core/Dockerfile
           target: prebuilt
-          push: ${{ github.event_name == 'push' && (github.ref_name == 'staging' || github.ref_name == 'main') }}
-          load: ${{ !(github.event_name == 'push' && (github.ref_name == 'staging' || github.ref_name == 'main')) }}
+          push: ${{ github.event_name == 'push' && github.ref_name == 'staging' }}
+          load: ${{ !(github.event_name == 'push' && github.ref_name == 'staging') }}
           tags: ghcr.io/qtuanph-devops/qlnt-core:${{ steps.image-tag.outputs.value }}
           labels: |
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
             org.opencontainers.image.revision=${{ github.sha }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          cache-from: type=gha,scope=core
+          cache-to: type=gha,scope=core,mode=max
 
   docker-web:
     name: Web - Docker
     needs: [changes, web]
-    if: needs.changes.outputs.web == 'true'
+    if: >-
+      needs.changes.outputs.web == 'true' &&
+      github.event.action != 'closed' &&
+      !(github.event_name == 'push' && github.ref_name == 'main')
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -168,9 +180,14 @@ jobs:
       packages: write
     steps:
       - uses: actions/checkout@v7
+      - name: Download verified web build
+        uses: actions/download-artifact@v8
+        with:
+          name: web-build
+          path: apps/web/build
       - uses: docker/setup-buildx-action@v4
       - name: Log in to GitHub Container Registry
-        if: github.event_name == 'push' && (github.ref_name == 'staging' || github.ref_name == 'main')
+        if: github.event_name == 'push' && github.ref_name == 'staging'
         uses: docker/login-action@v4
         with:
           registry: ghcr.io
@@ -184,24 +201,23 @@ jobs:
         with:
           context: apps/web
           file: apps/web/Dockerfile
-          push: ${{ github.event_name == 'push' && (github.ref_name == 'staging' || github.ref_name == 'main') }}
-          load: ${{ !(github.event_name == 'push' && (github.ref_name == 'staging' || github.ref_name == 'main')) }}
+          target: prebuilt
+          push: ${{ github.event_name == 'push' && github.ref_name == 'staging' }}
+          load: ${{ !(github.event_name == 'push' && github.ref_name == 'staging') }}
           tags: ghcr.io/qtuanph-devops/qlnt-web:${{ steps.image-tag.outputs.value }}
           labels: |
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
             org.opencontainers.image.revision=${{ github.sha }}
-          build-args: |
-            REACT_APP_API_BASE_URL=${{ vars.REACT_APP_API_BASE_URL || 'https://app.example.com' }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          cache-from: type=gha,scope=web
+          cache-to: type=gha,scope=web,mode=max
 
-  update-deploy-chart:
-    name: Update deployment chart tag
+  update-staging-chart:
+    name: Update staging Helm tags
     needs: [changes, core, web, docker-core, docker-web]
     if: >-
       always() &&
       github.event_name == 'push' &&
-      (github.ref_name == 'staging' || github.ref_name == 'main') &&
+      github.ref_name == 'staging' &&
       needs.changes.result == 'success' &&
       (needs.changes.outputs.core != 'true' ||
         (needs.core.result == 'success' && needs.docker-core.result == 'success')) &&
@@ -210,21 +226,31 @@ jobs:
       (needs.changes.outputs.core == 'true' || needs.changes.outputs.web == 'true')
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    concurrency:
+      group: deploy-development-${{ github.repository }}
+      cancel-in-progress: false
+      queue: max
     permissions:
       contents: read
     env:
-      DEPLOY_BRANCH: ${{ github.ref_name == 'main' && 'deploy/production' || 'deploy/development' }}
-      UPDATE_BRANCH: automation/${{ github.ref_name }}-${{ github.sha }}
+      DEPLOY_BRANCH: deploy/development
+      UPDATE_BRANCH: automation/staging-${{ github.sha }}-${{ github.run_id }}
       CHANGED_CORE: ${{ needs.changes.outputs.core }}
       CHANGED_WEB: ${{ needs.changes.outputs.web }}
     steps:
       - name: Prepare Helm image tag
         run: echo "IMAGE_TAG=${IMAGE_PREFIX}-${GITHUB_SHA:0:12}" >> "$GITHUB_ENV"
+      - name: Check out platform history
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          path: platform
       - name: Create deployment repository token
         id: app-token
         uses: actions/create-github-app-token@v3
         with:
-          app-id: ${{ secrets.DEPLOY_APP_ID }}
+          client-id: ${{ vars.DEPLOY_APP_CLIENT_ID }}
           private-key: ${{ secrets.DEPLOY_APP_PRIVATE_KEY }}
           owner: ${{ github.repository_owner }}
           repositories: qlnt-deploy
@@ -232,10 +258,10 @@ jobs:
         uses: actions/checkout@v7
         with:
           repository: ${{ github.repository_owner }}/qlnt-deploy
-          ref: ${{ github.ref_name == 'main' && 'deploy/production' || 'deploy/development' }}
+          ref: deploy/development
           token: ${{ steps.app-token.outputs.token }}
           path: deployment
-      - name: Update Helm image tags and merge update PR
+      - name: Update changed Helm tags without rolling back
         working-directory: deployment
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
@@ -243,18 +269,47 @@ jobs:
           python3 - <<'PY'
           import os
           import re
+          import subprocess
           from pathlib import Path
 
           tag = os.environ["IMAGE_TAG"]
+          incoming_sha = os.environ["GITHUB_SHA"]
           changed_services = {
               "core": os.environ["CHANGED_CORE"] == "true",
               "web": os.environ["CHANGED_WEB"] == "true",
           }
+
+          def resolve_commit(revision):
+              return subprocess.check_output(
+                  ["git", "-C", "../platform", "rev-parse", f"{revision}^{{commit}}"],
+                  text=True,
+              ).strip()
+
+          def is_ancestor(ancestor, descendant):
+              return subprocess.run(
+                  ["git", "-C", "../platform", "merge-base", "--is-ancestor", ancestor, descendant],
+                  check=False,
+              ).returncode == 0
+
           for chart, changed in changed_services.items():
               if not changed:
                   continue
               path = Path("helm-charts") / chart / "values.yaml"
               content = path.read_text()
+              match = re.search(r'(?m)^  tag:\s*["\']?((?:staging|production|sha)-[0-9a-f]{7,40})["\']?\s*$', content)
+              if match is None:
+                  raise SystemExit(f"Could not read the current image tag in {path}")
+              current_tag = match.group(1)
+              current_sha = resolve_commit(current_tag.rsplit("-", 1)[1])
+              incoming_commit = resolve_commit(incoming_sha)
+              if current_sha == incoming_commit:
+                  print(f"{path} already points to {tag}.")
+                  continue
+              if is_ancestor(incoming_commit, current_sha):
+                  print(f"Skipping stale image update for {path}: {current_tag} is newer than {tag}.")
+                  continue
+              if not is_ancestor(current_sha, incoming_commit):
+                  raise SystemExit(f"Image history for {path} is not linear; refusing an unsafe update.")
               updated, count = re.subn(r"(?m)^  tag:.*$", f'  tag: "{tag}"', content)
               if count != 1:
                   raise SystemExit(f"Expected one image.tag in {path}, found {count}")
@@ -264,7 +319,7 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add helm-charts/core/values.yaml helm-charts/web/values.yaml
           if git diff --cached --quiet; then
-            echo "Both Helm charts already use $IMAGE_TAG."
+            echo "No Helm tag changes are required."
             exit 0
           fi
           git switch -c "$UPDATE_BRANCH"
@@ -274,8 +329,248 @@ jobs:
             --repo "${GITHUB_REPOSITORY_OWNER}/qlnt-deploy" \
             --base "$DEPLOY_BRANCH" \
             --head "$UPDATE_BRANCH" \
-            --title "Deploy ${{ github.ref_name }} image $IMAGE_TAG" \
+            --title "Deploy staging image $IMAGE_TAG" \
             --body "Automated image tag update from qlnt-platform commit ${{ github.sha }}."
+          gh pr merge "$UPDATE_BRANCH" \
+            --repo "${GITHUB_REPOSITORY_OWNER}/qlnt-deploy" \
+            --squash \
+            --delete-branch
+
+  promote-production:
+    name: Promote staged images to production
+    needs: [changes]
+    if: >-
+      github.event_name == 'pull_request' &&
+      github.event.action == 'closed' &&
+      github.event.pull_request.merged == true &&
+      github.event.pull_request.base.ref == 'main' &&
+      github.event.pull_request.head.ref == 'staging' &&
+      (needs.changes.outputs.core == 'true' || needs.changes.outputs.web == 'true')
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    concurrency:
+      group: deploy-production-${{ github.repository }}
+      cancel-in-progress: false
+      queue: max
+    permissions:
+      actions: read
+      contents: read
+      packages: write
+      pull-requests: read
+    env:
+      SOURCE_SHA: ${{ github.event.pull_request.head.sha }}
+      CHANGED_CORE: ${{ needs.changes.outputs.core }}
+      CHANGED_WEB: ${{ needs.changes.outputs.web }}
+      UPDATE_BRANCH: automation/production-${{ github.event.pull_request.head.sha }}-${{ github.run_id }}
+    steps:
+      - name: Check out promoted platform history
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          path: platform
+      - name: Wait for staging image publish and Helm sync
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          run_id="$(gh run list \
+            --repo "$GITHUB_REPOSITORY" \
+            --workflow ci.yml \
+            --branch staging \
+            --commit "$SOURCE_SHA" \
+            --json databaseId,event \
+            --jq '[.[] | select(.event == "push")][0].databaseId // empty')"
+          if [[ -z "$run_id" ]]; then
+            echo "::error::No staging push workflow was found for $SOURCE_SHA."
+            exit 1
+          fi
+          gh run watch "$run_id" --repo "$GITHUB_REPOSITORY" --exit-status
+      - name: Create deployment repository token
+        id: app-token
+        uses: actions/create-github-app-token@v3
+        with:
+          client-id: ${{ vars.DEPLOY_APP_CLIENT_ID }}
+          private-key: ${{ secrets.DEPLOY_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: qlnt-deploy
+      - name: Check out production Helm values
+        uses: actions/checkout@v7
+        with:
+          repository: ${{ github.repository_owner }}/qlnt-deploy
+          ref: deploy/production
+          token: ${{ steps.app-token.outputs.token }}
+          path: deployment-production
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/setup-buildx-action@v4
+      - name: Prepare immutable production tags
+        id: tags
+        run: |
+          python3 - <<'PY'
+          import os
+          import re
+          import subprocess
+          from pathlib import Path
+
+          source_sha = os.environ["SOURCE_SHA"]
+          changed = {
+              "core": os.environ["CHANGED_CORE"] == "true",
+              "web": os.environ["CHANGED_WEB"] == "true",
+          }
+
+          def resolve_commit(revision):
+              return subprocess.check_output(
+                  ["git", "-C", "platform", "rev-parse", f"{revision}^{{commit}}"],
+                  text=True,
+              ).strip()
+
+          def is_ancestor(ancestor, descendant):
+              return subprocess.run(
+                  ["git", "-C", "platform", "merge-base", "--is-ancestor", ancestor, descendant],
+                  check=False,
+              ).returncode == 0
+
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
+              for service, should_promote in changed.items():
+                  if not should_promote:
+                      output.write(f"promote_{service}=false\n")
+                      continue
+
+                  revision = source_sha[:12]
+                  staging_tag = f"staging-{revision}"
+                  source_commit = resolve_commit(source_sha)
+
+                  production_path = (
+                      Path("deployment-production") / "helm-charts" / service / "values.yaml"
+                  )
+                  if not production_path.exists():
+                      raise SystemExit(f"Missing production chart values: {production_path}")
+                  content = production_path.read_text()
+                  matches = re.findall(
+                      r'(?m)^  tag:\s*["\']?production-([0-9a-f]{7,40})["\']?\s*$',
+                      content,
+                  )
+                  if len(matches) != 1:
+                      raise SystemExit(f"Expected one production image tag in {production_path}")
+                  current_tag = f"production-{matches[0]}"
+                  if current_tag:
+                      current_commit = resolve_commit(current_tag.removeprefix("production-"))
+                      if source_commit == current_commit or is_ancestor(source_commit, current_commit):
+                          print(f"Skipping stale production promotion for {service}: {current_tag} is newer.")
+                          output.write(f"promote_{service}=false\n")
+                          continue
+                      if not is_ancestor(current_commit, source_commit):
+                          parents = subprocess.check_output(
+                              ["git", "-C", "platform", "rev-list", "--parents", "-n", "1", current_commit],
+                              text=True,
+                          ).split()
+                          staging_parent = parents[2] if len(parents) > 2 else ""
+                          if not staging_parent or not is_ancestor(staging_parent, source_commit):
+                              raise SystemExit(
+                                  f"Cannot establish production ancestry for {service}; refusing to promote."
+                              )
+
+                  production_tag = f"production-{revision}"
+                  output.write(f"promote_{service}=true\n")
+                  output.write(f"{service}_source={staging_tag}\n")
+                  output.write(f"{service}_target={production_tag}\n")
+          PY
+      - name: Retag the exact staged image digests
+        env:
+          PROMOTE_CORE: ${{ steps.tags.outputs.promote_core }}
+          CORE_SOURCE: ${{ steps.tags.outputs.core_source }}
+          CORE_TARGET: ${{ steps.tags.outputs.core_target }}
+          PROMOTE_WEB: ${{ steps.tags.outputs.promote_web }}
+          WEB_SOURCE: ${{ steps.tags.outputs.web_source }}
+          WEB_TARGET: ${{ steps.tags.outputs.web_target }}
+        run: |
+          set -euo pipefail
+          promote_image() {
+            local image="$1"
+            local source_tag="$2"
+            local target_tag="$3"
+            local source_ref="ghcr.io/qtuanph-devops/${image}:${source_tag}"
+            local target_ref="ghcr.io/qtuanph-devops/${image}:${target_tag}"
+            local source_digest
+            local target_digest
+
+            source_digest="$(docker buildx imagetools inspect "$source_ref" | awk '$1 == "Digest:" { print $2; exit }')"
+            if [[ -z "$source_digest" ]]; then
+              echo "::error::Could not resolve source digest for $source_ref."
+              return 1
+            fi
+
+            if target_digest="$(docker buildx imagetools inspect "$target_ref" 2>/dev/null | awk '$1 == "Digest:" { print $2; exit }')" &&
+              [[ -n "$target_digest" ]]; then
+              if [[ "$target_digest" != "$source_digest" ]]; then
+                echo "::error::Refusing to overwrite $target_ref with a different digest."
+                return 1
+              fi
+            else
+              docker buildx imagetools create --tag "$target_ref" "$source_ref"
+            fi
+
+            target_digest="$(docker buildx imagetools inspect "$target_ref" | awk '$1 == "Digest:" { print $2; exit }')"
+            if [[ "$source_digest" != "$target_digest" ]]; then
+              echo "::error::Digest changed while promoting $image: $source_digest -> $target_digest."
+              return 1
+            fi
+            echo "$image promoted as $target_tag at $target_digest"
+          }
+
+          if [[ "$PROMOTE_CORE" == "true" ]]; then
+            promote_image qlnt-core "$CORE_SOURCE" "$CORE_TARGET"
+          fi
+          if [[ "$PROMOTE_WEB" == "true" ]]; then
+            promote_image qlnt-web "$WEB_SOURCE" "$WEB_TARGET"
+          fi
+      - name: Update production Helm tags and merge PR
+        working-directory: deployment-production
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          PROMOTE_CORE: ${{ steps.tags.outputs.promote_core }}
+          CORE_TARGET: ${{ steps.tags.outputs.core_target }}
+          PROMOTE_WEB: ${{ steps.tags.outputs.promote_web }}
+          WEB_TARGET: ${{ steps.tags.outputs.web_target }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import os
+          import re
+          from pathlib import Path
+
+          for service in ("core", "web"):
+              if os.environ[f"PROMOTE_{service.upper()}"] != "true":
+                  continue
+              path = Path("helm-charts") / service / "values.yaml"
+              content = path.read_text()
+              tag = os.environ[f"{service.upper()}_TARGET"]
+              updated, count = re.subn(r"(?m)^  tag:.*$", f'  tag: "{tag}"', content)
+              if count != 1:
+                  raise SystemExit(f"Expected one image.tag in {path}, found {count}")
+              path.write_text(updated)
+          PY
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add helm-charts/core/values.yaml helm-charts/web/values.yaml
+          if git diff --cached --quiet; then
+            echo "Production Helm charts already use the promoted image digests."
+            exit 0
+          fi
+          git switch -c "$UPDATE_BRANCH"
+          git commit -m "Promote verified staging images to production"
+          git push origin "$UPDATE_BRANCH"
+          gh pr create \
+            --repo "${GITHUB_REPOSITORY_OWNER}/qlnt-deploy" \
+            --base deploy/production \
+            --head "$UPDATE_BRANCH" \
+            --title "Promote verified staging images to production" \
+            --body "Automated promotion of the exact staging image digests for platform commit $SOURCE_SHA."
           gh pr merge "$UPDATE_BRANCH" \
             --repo "${GITHUB_REPOSITORY_OWNER}/qlnt-deploy" \
             --squash \
