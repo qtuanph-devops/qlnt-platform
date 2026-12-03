@@ -1,5 +1,14 @@
 # syntax=docker/dockerfile:1
 
+FROM nginxinc/nginx-unprivileged:1.30-alpine AS runtime
+COPY nginx.conf /etc/nginx/conf.d/default.conf
+EXPOSE 8080
+
+HEALTHCHECK --interval=30s --timeout=3s --start-period=5s --retries=3 \
+  CMD wget -qO- http://127.0.0.1:8080/ >/dev/null || exit 1
+
+CMD ["nginx", "-g", "daemon off;"]
+
 FROM node:26-bookworm-slim AS build
 WORKDIR /app
 
@@ -11,20 +20,13 @@ ENV CI=false
 ENV GENERATE_SOURCEMAP=false
 
 COPY package.json package-lock.json ./
-
-# --ignore-scripts keeps the image build from running package lifecycle hooks.
-RUN npm ci --no-audit --no-fund --legacy-peer-deps --ignore-scripts
+RUN npm ci --no-audit --no-fund --legacy-peer-deps
 
 COPY . .
 RUN npm run build
 
-FROM nginxinc/nginx-unprivileged:1.30-alpine
-COPY nginx.conf /etc/nginx/conf.d/default.conf
+FROM runtime AS prebuilt
+COPY build /usr/share/nginx/html
+
+FROM runtime AS standalone
 COPY --from=build /app/build /usr/share/nginx/html
-
-EXPOSE 8080
-
-HEALTHCHECK --interval=30s --timeout=3s --start-period=5s --retries=3 \
-  CMD wget -qO- http://127.0.0.1:8080/ >/dev/null || exit 1
-
-CMD ["nginx", "-g", "daemon off;"]
