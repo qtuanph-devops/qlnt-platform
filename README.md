@@ -125,7 +125,8 @@ Workflow `.github/workflows/ci.yml`:
 - Chạy kiểm tra frontend/backend trên `dev`, `staging`, `main` và pull request
   vào các nhánh này.
 - Chỉ chạy verify và Docker build cho service có file thay đổi. Thay đổi workflow
-  CI sẽ kiểm tra cả hai service.
+  hoặc `scripts/ci/` chạy verify cả hai service cùng unit test cho automation,
+  nhưng không publish image nếu code service không đổi.
 - `dev` chỉ kiểm tra và build image CI-local.
 - Image core được đóng gói từ JAR đã qua `mvnw verify`, không build Maven lần
   hai trong Docker.
