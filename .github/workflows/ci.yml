@@ -5,11 +5,8 @@ on:
     branches: [dev, staging, main]
   pull_request:
     branches: [dev, staging, main]
+    types: [opened, synchronize, reopened]
   workflow_dispatch:
-
-concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
 
 env:
   IMAGE_PREFIX: ${{ github.ref_name == 'main' && 'production' || github.ref_name == 'staging' && 'staging' || 'sha' }}
@@ -25,22 +22,24 @@ jobs:
     outputs:
       core: ${{ steps.filter.outputs.core }}
       web: ${{ steps.filter.outputs.web }}
+      ci: ${{ steps.filter.outputs.ci }}
     steps:
       - uses: actions/checkout@v7
-      - uses: dorny/paths-filter@v3
+      - uses: dorny/paths-filter@v4
         id: filter
         with:
+          base: ${{ github.event_name == 'push' && github.event.before != '0000000000000000000000000000000000000000' && github.event.before || '' }}
           filters: |
             core:
               - 'services/core/**'
-              - '.github/workflows/ci.yml'
             web:
               - 'apps/web/**'
+            ci:
               - '.github/workflows/ci.yml'
 
   core:
     needs: changes
-    if: needs.changes.outputs.core == 'true'
+    if: needs.changes.outputs.core == 'true' || needs.changes.outputs.ci == 'true'
     name: Core API - verify
     runs-on: ubuntu-latest
     timeout-minutes: 25
@@ -89,13 +88,16 @@ jobs:
 
   web:
     needs: changes
-    if: needs.changes.outputs.web == 'true'
+    if: needs.changes.outputs.web == 'true' || needs.changes.outputs.ci == 'true'
     name: Web - verify
     runs-on: ubuntu-latest
     timeout-minutes: 20
     defaults:
       run:
         working-directory: apps/web
+    env:
+      REACT_APP_API_BASE_URL: ${{ vars.REACT_APP_API_BASE_URL || 'https://app.example.com' }}
+      GENERATE_SOURCEMAP: false
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -106,14 +108,20 @@ jobs:
       - name: Install dependencies
         run: npm ci --no-audit --no-fund --legacy-peer-deps
       - name: Test
-        run: npm test -- --watchAll=false --passWithNoTests
+        run: npm test -- --watchAll=false
         env:
           CI: true
       - name: Build
         run: npm run build
         env:
           CI: false
-          GENERATE_SOURCEMAP: false
+      - name: Upload verified web build
+        uses: actions/upload-artifact@v7
+        with:
+          name: web-build
+          path: apps/web/build/
+          if-no-files-found: error
+          retention-days: 1
 
   docker-core:
     name: Core API - Docker
@@ -154,8 +162,8 @@ jobs:
           labels: |
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
             org.opencontainers.image.revision=${{ github.sha }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          cache-from: type=gha,scope=core
+          cache-to: type=gha,scope=core,mode=max
 
   docker-web:
     name: Web - Docker
@@ -168,6 +176,11 @@ jobs:
       packages: write
     steps:
       - uses: actions/checkout@v7
+      - name: Download verified web build
+        uses: actions/download-artifact@v8
+        with:
+          name: web-build
+          path: apps/web/build
       - uses: docker/setup-buildx-action@v4
       - name: Log in to GitHub Container Registry
         if: github.event_name == 'push' && (github.ref_name == 'staging' || github.ref_name == 'main')
@@ -184,19 +197,18 @@ jobs:
         with:
           context: apps/web
           file: apps/web/Dockerfile
+          target: prebuilt
           push: ${{ github.event_name == 'push' && (github.ref_name == 'staging' || github.ref_name == 'main') }}
           load: ${{ !(github.event_name == 'push' && (github.ref_name == 'staging' || github.ref_name == 'main')) }}
           tags: ghcr.io/qtuanph-devops/qlnt-web:${{ steps.image-tag.outputs.value }}
           labels: |
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
             org.opencontainers.image.revision=${{ github.sha }}
-          build-args: |
-            REACT_APP_API_BASE_URL=${{ vars.REACT_APP_API_BASE_URL || 'https://app.example.com' }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          cache-from: type=gha,scope=web
+          cache-to: type=gha,scope=web,mode=max
 
-  update-deploy-chart:
-    name: Update deployment chart tag
+  update-deployment:
+    name: Update Helm image tags
     needs: [changes, core, web, docker-core, docker-web]
     if: >-
       always() &&
@@ -213,18 +225,19 @@ jobs:
     permissions:
       contents: read
     env:
+      DEPLOY_ENV: ${{ github.ref_name == 'main' && 'production' || 'staging' }}
       DEPLOY_BRANCH: ${{ github.ref_name == 'main' && 'deploy/production' || 'deploy/development' }}
-      UPDATE_BRANCH: automation/${{ github.ref_name }}-${{ github.sha }}
+      UPDATE_BRANCH: automation/${{ github.ref_name }}-${{ github.sha }}-${{ github.run_id }}
       CHANGED_CORE: ${{ needs.changes.outputs.core }}
       CHANGED_WEB: ${{ needs.changes.outputs.web }}
     steps:
-      - name: Prepare Helm image tag
+      - name: Prepare image tag
         run: echo "IMAGE_TAG=${IMAGE_PREFIX}-${GITHUB_SHA:0:12}" >> "$GITHUB_ENV"
       - name: Create deployment repository token
         id: app-token
         uses: actions/create-github-app-token@v3
         with:
-          app-id: ${{ secrets.DEPLOY_APP_ID }}
+          client-id: ${{ vars.DEPLOY_APP_CLIENT_ID }}
           private-key: ${{ secrets.DEPLOY_APP_PRIVATE_KEY }}
           owner: ${{ github.repository_owner }}
           repositories: qlnt-deploy
@@ -232,50 +245,37 @@ jobs:
         uses: actions/checkout@v7
         with:
           repository: ${{ github.repository_owner }}/qlnt-deploy
-          ref: ${{ github.ref_name == 'main' && 'deploy/production' || 'deploy/development' }}
+          ref: ${{ env.DEPLOY_BRANCH }}
           token: ${{ steps.app-token.outputs.token }}
           path: deployment
-      - name: Update Helm image tags and merge update PR
+      - name: Update changed Helm tags and merge PR
         working-directory: deployment
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
         run: |
-          python3 - <<'PY'
-          import os
-          import re
-          from pathlib import Path
-
-          tag = os.environ["IMAGE_TAG"]
-          changed_services = {
-              "core": os.environ["CHANGED_CORE"] == "true",
-              "web": os.environ["CHANGED_WEB"] == "true",
-          }
-          for chart, changed in changed_services.items():
-              if not changed:
-                  continue
-              path = Path("helm-charts") / chart / "values.yaml"
-              content = path.read_text()
-              updated, count = re.subn(r"(?m)^  tag:.*$", f'  tag: "{tag}"', content)
-              if count != 1:
-                  raise SystemExit(f"Expected one image.tag in {path}, found {count}")
-              path.write_text(updated)
-          PY
+          set -euo pipefail
+          if [[ "$CHANGED_CORE" == "true" ]]; then
+            sed -i -E "s|^  tag:.*|  tag: \"$IMAGE_TAG\"|" helm-charts/core/values.yaml
+          fi
+          if [[ "$CHANGED_WEB" == "true" ]]; then
+            sed -i -E "s|^  tag:.*|  tag: \"$IMAGE_TAG\"|" helm-charts/web/values.yaml
+          fi
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add helm-charts/core/values.yaml helm-charts/web/values.yaml
           if git diff --cached --quiet; then
-            echo "Both Helm charts already use $IMAGE_TAG."
+            echo "Helm charts already use $IMAGE_TAG."
             exit 0
           fi
           git switch -c "$UPDATE_BRANCH"
-          git commit -m "Deploy ${{ github.ref_name }} image $IMAGE_TAG"
+          git commit -m "Deploy $DEPLOY_ENV image $IMAGE_TAG"
           git push origin "$UPDATE_BRANCH"
           gh pr create \
             --repo "${GITHUB_REPOSITORY_OWNER}/qlnt-deploy" \
             --base "$DEPLOY_BRANCH" \
             --head "$UPDATE_BRANCH" \
-            --title "Deploy ${{ github.ref_name }} image $IMAGE_TAG" \
-            --body "Automated image tag update from qlnt-platform commit ${{ github.sha }}."
+            --title "Deploy $DEPLOY_ENV image $IMAGE_TAG" \
+            --body "Automated image tag update from qlnt-platform commit $GITHUB_SHA."
           gh pr merge "$UPDATE_BRANCH" \
             --repo "${GITHUB_REPOSITORY_OWNER}/qlnt-deploy" \
             --squash \

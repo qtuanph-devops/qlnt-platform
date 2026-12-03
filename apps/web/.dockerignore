@@ -1,5 +1,7 @@
 node_modules/
 build/
+!build/
+!build/**
 .git/
 .gitignore
 .env
