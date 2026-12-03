@@ -23,9 +23,7 @@ describe('api client', () => {
     await api.get('/health');
 
     const request = adapter.mock.calls[0][0];
-    const expectedBase = process.env.REACT_APP_API_BASE_URL
-      ? `${process.env.REACT_APP_API_BASE_URL}/api`
-      : 'http://localhost:9090/api';
+    const expectedBase = `${process.env.REACT_APP_API_BASE_URL || ''}/api`;
 
     expect(request.baseURL).toBe(expectedBase);
     expect(request.headers.Authorization).toBe('Bearer test-token');

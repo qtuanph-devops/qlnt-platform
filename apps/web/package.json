@@ -2,6 +2,7 @@
   "name": "horizon-ui-chakra",
   "version": "2.0.0",
   "private": true,
+  "proxy": "http://localhost:9090",
   "engines": {
     "node": "^26.0.0"
   },
