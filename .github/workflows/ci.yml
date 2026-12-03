@@ -43,23 +43,24 @@ jobs:
     name: Core API - verify
     runs-on: ubuntu-latest
     timeout-minutes: 25
+    # Ephemeral PostgreSQL for @SpringBootTest contextLoads.
+    # This is NOT the staging/production database: it lives only inside the runner.
     services:
-      mysql:
-        image: mysql:8.4
+      postgres:
+        image: postgres:17
         env:
-          MYSQL_ROOT_PASSWORD: ci-test-password
-          MYSQL_DATABASE: bluemoon_test
+          POSTGRES_PASSWORD: ci-test-password
+          POSTGRES_DB: bluemoon_test
         ports:
-          - 3306:3306
+          - 5432:5432
         options: >-
-          --health-cmd="mysqladmin ping --host=127.0.0.1 --user=root --password=$MYSQL_ROOT_PASSWORD"
+          --health-cmd="pg_isready -U postgres -d bluemoon_test"
           --health-interval=10s
           --health-timeout=5s
-          --health-start-period=30s
           --health-retries=10
     env:
-      SPRING_DATASOURCE_URL: jdbc:mysql://127.0.0.1:3306/bluemoon_test?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC
-      SPRING_DATASOURCE_USERNAME: root
+      SPRING_DATASOURCE_URL: jdbc:postgresql://127.0.0.1:5432/bluemoon_test
+      SPRING_DATASOURCE_USERNAME: postgres
       SPRING_DATASOURCE_PASSWORD: ci-test-password
     defaults:
       run:
@@ -96,7 +97,8 @@ jobs:
       run:
         working-directory: apps/web
     env:
-      REACT_APP_API_BASE_URL: ${{ vars.REACT_APP_API_BASE_URL || 'https://app.example.com' }}
+      # Empty = same-origin (/api), so one image works on any ingress host.
+      REACT_APP_API_BASE_URL: ''
       GENERATE_SOURCEMAP: false
     steps:
       - uses: actions/checkout@v7

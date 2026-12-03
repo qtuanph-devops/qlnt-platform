@@ -36,34 +36,40 @@ README mô tả vai trò, chưa có code.
 
 - Backend: Java 17, Spring Boot 3.4, Maven
 - Frontend: React 18, Node.js 26 LTS
-- Database: MySQL 8
+- Database: PostgreSQL 17
 - Cache: Redis (optional)
 - Deploy: Helm + Rancher/Kubernetes
 
 ## Chạy local
 
-### 1. MySQL
+### 1. PostgreSQL
 
-Tạo database:
+Tạo database một lần bằng user admin (ví dụ `postgres`):
 
 ```sql
-CREATE DATABASE bluemoon_db;
+CREATE ROLE qlnt LOGIN PASSWORD 'mat-khau-manh';
+CREATE DATABASE bluemoon_db OWNER qlnt ENCODING 'UTF8' TEMPLATE template0;
 ```
+
+`bluemoon_db` là tên **database**, không phải schema. Schema mặc định là
+`public`; không cần tạo tay. Hibernate tạo bảng khi app start, còn
+`ApartmentConfig` và `AdminUserInitializer` seed dữ liệu mẫu.
 
 Mặc định local:
 
 ```text
-Host: localhost:3306
+Host: localhost:5432
 Database: bluemoon_db
-Username: root
+Schema: public
+Username: postgres
 Password: (để trống hoặc set SPRING_DATASOURCE_PASSWORD)
 ```
 
 Có thể override bằng biến môi trường:
 
 ```bash
-SPRING_DATASOURCE_URL=jdbc:mysql://localhost:3306/bluemoon_db?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC
-SPRING_DATASOURCE_USERNAME=root
+SPRING_DATASOURCE_URL=jdbc:postgresql://localhost:5432/bluemoon_db
+SPRING_DATASOURCE_USERNAME=qlnt
 SPRING_DATASOURCE_PASSWORD=your-password
 ```
 
