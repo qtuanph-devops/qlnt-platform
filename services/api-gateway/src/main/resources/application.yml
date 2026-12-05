@@ -1,0 +1,48 @@
+server:
+  port: 9090
+
+spring:
+  application:
+    name: api-gateway
+  cloud:
+    gateway:
+      globalcors:
+        cors-configurations:
+          '[/**]':
+            allowedOriginPatterns: "*"
+            allowedMethods:
+              - GET
+              - POST
+              - PUT
+              - DELETE
+              - PATCH
+              - OPTIONS
+            allowedHeaders: "*"
+            allowCredentials: true
+      routes:
+        - id: auth-user-service
+          uri: ${AUTH_USER_SERVICE_URL:http://auth-user-service:8081}
+          predicates:
+            - Path=/api/auth/**,/api/register/**,/api/forgot-password/**,/api/user/**,/api/admin/users/**,/api/admin/profile/**
+        - id: apartment-service
+          uri: ${APARTMENT_SERVICE_URL:http://apartment-service:8082}
+          predicates:
+            - Path=/api/apartments/**,/api/residents/**,/api/admin/apartments/**,/api/user/apartments/**
+        - id: billing-service
+          uri: ${BILLING_SERVICE_URL:http://billing-service:8083}
+          predicates:
+            - Path=/api/bills/**,/api/admin/bills/**
+        - id: notification-service
+          uri: ${NOTIFICATION_SERVICE_URL:http://notification-service:8084}
+          predicates:
+            - Path=/api/notifications/**,/api/admin/notifications/**
+        - id: orchestrator-service
+          uri: ${ORCHESTRATOR_SERVICE_URL:http://orchestrator-service:8085}
+          predicates:
+            - Path=/api/orchestrator/**
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info

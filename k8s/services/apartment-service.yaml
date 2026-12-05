@@ -1,0 +1,31 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: apartment-service
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: apartment-service
+  template:
+    metadata:
+      labels:
+        app: apartment-service
+    spec:
+      containers:
+        - name: apartment-service
+          image: bluemoon/apartment-service:latest
+          imagePullPolicy: IfNotPresent
+          ports:
+            - containerPort: 8082
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: apartment-service
+spec:
+  selector:
+    app: apartment-service
+  ports:
+    - port: 8082
+      targetPort: 8082
