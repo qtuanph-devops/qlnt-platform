@@ -1,0 +1,430 @@
+openapi: 3.0.3
+info:
+  title: Billing Service — Public API
+  version: 1.0.0
+  description: |
+    Public API tương thích path/JSON của Java core. Auth bằng JWT HS256 dùng
+    chung `APP_JWT_SECRET`; `role` là `ROLE_ADMIN` hoặc `ROLE_USER`.
+
+    Các deviation có chủ đích:
+
+    - Không token -> 401 JSON thay vì 403 body rỗng của core.
+    - `mark-paid` yêu cầu `ROLE_ADMIN`; bill missing -> 404 JSON.
+    - Validation admin trả Spring default error body.
+servers:
+  - url: http://localhost:8081
+security:
+  - bearerAuth: []
+tags:
+  - name: Bills
+  - name: Admin Bills
+paths:
+  /api/bills/list:
+    get:
+      tags: [Bills]
+      operationId: listBills
+      summary: Danh sách bill dạng DTO rút gọn
+      responses:
+        '200':
+          description: Danh sách bill
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/BillList'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /api/bills/filter:
+    get:
+      tags: [Bills]
+      operationId: filterBills
+      summary: Lọc bill
+      parameters:
+        - name: apartmentNumber
+          in: query
+          schema: { type: string }
+        - name: description
+          in: query
+          schema: { type: string }
+        - name: minAmount
+          in: query
+          schema: { type: number }
+        - name: maxAmount
+          in: query
+          schema: { type: number }
+        - name: billType
+          in: query
+          description: 'Các giá trị cách nhau bằng dấu |, ví dụ FIXED_COST|WATER.'
+          schema: { type: string }
+        - name: fromDueDate
+          in: query
+          schema: { type: string, format: date }
+        - name: toDueDate
+          in: query
+          schema: { type: string, format: date }
+        - name: status
+          in: query
+          description: 'Các giá trị cách nhau bằng dấu |, ví dụ UNPAID|PAID.'
+          schema: { type: string }
+        - name: floors
+          in: query
+          description: 'Các floor cách nhau bằng dấu phẩy, ví dụ 1,2.'
+          schema: { type: string }
+        - name: filterLogic
+          in: query
+          schema:
+            type: string
+            enum: [AND, OR]
+            default: AND
+      responses:
+        '200':
+          description: Danh sách bill
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/BillList'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /api/bills/{id}:
+    parameters:
+      - $ref: '#/components/parameters/BillId'
+    get:
+      tags: [Bills]
+      operationId: getBill
+      summary: Chi tiết bill
+      responses:
+        '200':
+          description: Bill đầy đủ
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BillFull'
+        '404':
+          description: Không tìm thấy, body rỗng
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+    delete:
+      tags: [Bills]
+      operationId: deleteBill
+      summary: Xóa bill (idempotent)
+      responses:
+        '200':
+          description: Luôn trả success kể cả bill không tồn tại
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OperationResult'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /api/bills/{id}/mark-paid:
+    parameters:
+      - $ref: '#/components/parameters/BillId'
+    post:
+      tags: [Bills]
+      operationId: markBillPaid
+      summary: Đánh dấu bill đã thanh toán
+      description: Yêu cầu ROLE_ADMIN. Không ghi payment ledger.
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OperationResult'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /api/admin/bills:
+    get:
+      tags: [Admin Bills]
+      operationId: adminListBills
+      summary: Danh sách bill đầy đủ
+      responses:
+        '200':
+          description: Danh sách bill
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/BillFull'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+    post:
+      tags: [Admin Bills]
+      operationId: adminCreateBill
+      summary: Tạo bill
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BillDTO'
+      responses:
+        '200':
+          description: Tạo thành công
+          content:
+            text/plain:
+              schema:
+                type: string
+                example: Bill added successfully
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '503':
+          $ref: '#/components/responses/PropertyUnavailable'
+  /api/admin/bills/{id}:
+    parameters:
+      - $ref: '#/components/parameters/BillId'
+    get:
+      tags: [Admin Bills]
+      operationId: adminGetBill
+      summary: Chi tiết bill
+      responses:
+        '200':
+          description: Bill đầy đủ
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BillFull'
+        '404':
+          description: Không tìm thấy, body rỗng
+        '403':
+          $ref: '#/components/responses/Forbidden'
+    delete:
+      tags: [Admin Bills]
+      operationId: adminDeleteBill
+      summary: Xóa bill
+      responses:
+        '204':
+          description: Đã xóa hoặc không tồn tại
+        '403':
+          $ref: '#/components/responses/Forbidden'
+  /api/admin/bills/edit/{id}:
+    parameters:
+      - $ref: '#/components/parameters/BillId'
+    put:
+      tags: [Admin Bills]
+      operationId: adminEditBill
+      summary: Sửa bill
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BillDTO'
+      responses:
+        '200':
+          description: Sửa thành công
+          content:
+            text/plain:
+              schema:
+                type: string
+                example: Bill updated successfully
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          description: Không tìm thấy, body rỗng
+  /api/admin/bills/{id}/confirm-payment:
+    parameters:
+      - $ref: '#/components/parameters/BillId'
+    post:
+      tags: [Admin Bills]
+      operationId: adminConfirmPayment
+      summary: Xác nhận thanh toán thủ công
+      responses:
+        '200':
+          description: Bill đã thanh toán
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BillFull'
+        '400':
+          description: Bill missing hoặc đã thanh toán
+          content:
+            text/plain:
+              schema:
+                type: string
+                example: Hóa đơn đã được thanh toán
+        '403':
+          $ref: '#/components/responses/Forbidden'
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+  parameters:
+    BillId:
+      name: id
+      in: path
+      required: true
+      schema:
+        type: integer
+        format: int64
+        minimum: 1
+  responses:
+    Unauthorized:
+      description: Thiếu hoặc sai JWT
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    Forbidden:
+      description: Sai role
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/SpringError'
+    BadRequest:
+      description: Validation hoặc parse error
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/SpringError'
+    NotFound:
+      description: Không tìm thấy
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    PropertyUnavailable:
+      description: Property service không reachable
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+  schemas:
+    BillStatus:
+      type: string
+      enum: [UNPAID, PAID]
+    BillType:
+      type: string
+      enum: [FIXED_COST, SERVICE_COST, CONTRIBUTION, ELECTRICITY, WATER, OTHER]
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: string
+    SpringError:
+      type: object
+      required: [timestamp, status, error, path]
+      properties:
+        timestamp:
+          type: string
+          example: '2026-12-05T08:20:12.957+00:00'
+        status:
+          type: integer
+          example: 400
+        error:
+          type: string
+          example: Bad Request
+        path:
+          type: string
+          example: /api/admin/bills
+    OperationResult:
+      type: object
+      properties:
+        status:
+          type: string
+          example: success
+        message:
+          type: string
+    BillList:
+      type: object
+      required: [id, apartmentNumber, billType, amount, status]
+      properties:
+        id:
+          type: integer
+          format: int64
+        apartmentNumber:
+          type: string
+        billType:
+          $ref: '#/components/schemas/BillType'
+        amount:
+          type: number
+          description: NUMERIC(14,2), trả dạng JSON number.
+        dueDate:
+          type: string
+          format: date
+          nullable: true
+        description:
+          type: string
+        status:
+          $ref: '#/components/schemas/BillStatus'
+    BillFull:
+      type: object
+      required: [id, apartmentNumber, billType, amount, status, paid]
+      properties:
+        id:
+          type: integer
+          format: int64
+        apartmentNumber:
+          type: string
+        billType:
+          $ref: '#/components/schemas/BillType'
+        amount:
+          type: number
+        dueDate:
+          type: string
+          format: date
+          nullable: true
+        description:
+          type: string
+          nullable: true
+        status:
+          $ref: '#/components/schemas/BillStatus'
+        createdAt:
+          type: string
+          example: '2026-12-01T08:00:00'
+        qrCodeUrl:
+          type: string
+          nullable: true
+        transactionId:
+          type: string
+          nullable: true
+        lastCheckTime:
+          type: string
+          nullable: true
+        paymentError:
+          type: string
+          nullable: true
+        paymentReferenceCode:
+          type: string
+          nullable: true
+        invoiceId:
+          type: integer
+          format: int64
+          nullable: true
+        paid:
+          type: boolean
+    BillDTO:
+      type: object
+      required: [apartmentNumber, billType, description, amount, dueDate]
+      properties:
+        apartmentNumber:
+          type: string
+          example: A0001
+        billType:
+          $ref: '#/components/schemas/BillType'
+        description:
+          type: string
+        amount:
+          type: number
+          minimum: 1
+        dueDate:
+          type: string
+          format: date
+          description: Phải lớn hơn ngày hiện tại.
