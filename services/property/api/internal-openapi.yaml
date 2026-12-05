@@ -66,6 +66,44 @@ paths:
         '500':
           $ref: '#/components/responses/InternalError'
 
+  /internal/v1/apartments/by-floor:
+    get:
+      tags:
+        - Internal Apartments
+      operationId: internalListApartmentsByFloor
+      summary: Danh sách apartment theo floor
+      description: |
+        Trả các apartment có `floor` nằm trong danh sách, sắp xếp theo
+        `apartmentId` tăng dần. Dùng cho billing khi filter bill theo floor —
+        billing không giữ bản sao floor và không đọc trực tiếp DB property.
+
+        `floors` là danh sách số nguyên phân tách bằng dấu phẩy, ví dụ `1,2`.
+        Thiếu hoặc có token không hợp lệ trả 400, không bao giờ trả toàn bộ
+        apartment như một fallback.
+      parameters:
+        - name: floors
+          in: query
+          required: true
+          description: Danh sách floor, phân tách bằng dấu phẩy.
+          schema:
+            type: string
+          example: '1,2'
+      responses:
+        '200':
+          description: Danh sách apartment
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/InternalApartment'
+        '400':
+          $ref: '#/components/responses/InternalBadRequest'
+        '401':
+          $ref: '#/components/responses/InternalUnauthorized'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
   /internal/v1/apartments/by-number/{number}:
     get:
       tags:

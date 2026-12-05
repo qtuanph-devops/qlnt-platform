@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"sort"
 	"strings"
 	"testing"
 
@@ -406,6 +407,21 @@ func (f *fakeOccupancyRepository) GetApartmentByNumber(_ context.Context, number
 		return nil, occupancydomain.ErrApartmentNotFound
 	}
 	return f.apartments[id], nil
+}
+
+func (f *fakeOccupancyRepository) ListApartmentsByFloors(_ context.Context, floors []int32) ([]occupancydomain.Apartment, error) {
+	wanted := make(map[int32]bool, len(floors))
+	for _, floor := range floors {
+		wanted[floor] = true
+	}
+	items := make([]occupancydomain.Apartment, 0)
+	for _, apartment := range f.apartments {
+		if apartment.Floor != nil && wanted[*apartment.Floor] {
+			items = append(items, *apartment)
+		}
+	}
+	sort.Slice(items, func(i, j int) bool { return items[i].ID < items[j].ID })
+	return items, nil
 }
 
 func (f *fakeOccupancyRepository) ListOccupants(_ context.Context, apartmentID int64) ([]occupancydomain.Occupant, error) {

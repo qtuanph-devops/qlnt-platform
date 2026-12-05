@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"net/http"
 	"strconv"
+	"strings"
 
 	"github.com/gin-gonic/gin"
 
@@ -94,6 +95,40 @@ func (h *InternalApartmentHandler) GetApartmentByNumber(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, toInternalApartment(apartment))
+}
+
+// ListByFloors handles GET /internal/v1/apartments/by-floor?floors=1,2.
+// Invalid or missing floors are rejected with 400 so a caller never silently
+// receives an unfiltered apartment list.
+func (h *InternalApartmentHandler) ListByFloors(c *gin.Context) {
+	raw := strings.TrimSpace(c.Query("floors"))
+	if raw == "" {
+		platform.AbortWithError(c, http.StatusBadRequest, "invalid floors")
+		return
+	}
+
+	parts := strings.Split(raw, ",")
+	floors := make([]int32, 0, len(parts))
+	for _, part := range parts {
+		value, err := strconv.ParseInt(strings.TrimSpace(part), 10, 32)
+		if err != nil {
+			platform.AbortWithError(c, http.StatusBadRequest, "invalid floors")
+			return
+		}
+		floors = append(floors, int32(value))
+	}
+
+	apartments, err := h.service.ListApartmentsByFloors(c.Request.Context(), floors)
+	if err != nil {
+		h.writeError(c, err)
+		return
+	}
+
+	items := make([]InternalApartment, 0, len(apartments))
+	for i := range apartments {
+		items = append(items, toInternalApartment(&apartments[i]))
+	}
+	c.JSON(http.StatusOK, items)
 }
 
 // ListOccupants handles GET /internal/v1/apartments/{id}/occupants.

@@ -63,6 +63,7 @@ DELETE /api/admin/apartment-list/delete/{id}
 
 ```text
 GET    /internal/v1/apartments/{id}
+GET    /internal/v1/apartments/by-floor?floors=1,2
 GET    /internal/v1/apartments/by-number/{number}
 GET    /internal/v1/apartments/{id}/occupants
 POST   /internal/v1/apartments/{id}/occupants

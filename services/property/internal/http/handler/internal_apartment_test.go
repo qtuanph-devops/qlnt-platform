@@ -110,6 +110,25 @@ func (f *fakeOccupancyRepository) GetApartmentByNumber(_ context.Context, number
 	return f.apartments[id], nil
 }
 
+func (f *fakeOccupancyRepository) ListApartmentsByFloors(_ context.Context, floors []int32) ([]domain.Apartment, error) {
+	wanted := make(map[int32]bool, len(floors))
+	for _, floor := range floors {
+		wanted[floor] = true
+	}
+	items := make([]domain.Apartment, 0)
+	for id := int64(1); id <= int64(len(f.apartments))+8; id++ {
+		apartment, ok := f.apartments[id]
+		if !ok || apartment.Floor == nil {
+			continue
+		}
+		if wanted[*apartment.Floor] {
+			items = append(items, *apartment)
+		}
+	}
+	sort.Slice(items, func(i, j int) bool { return items[i].ID < items[j].ID })
+	return items, nil
+}
+
 func (f *fakeOccupancyRepository) ListOccupants(_ context.Context, apartmentID int64) ([]domain.Occupant, error) {
 	f.listOccupantCalls++
 	if f.listOccupantsErr != nil {
@@ -412,6 +431,43 @@ func TestInternalGetApartmentAndByNumber(t *testing.T) {
 	missing := performInternalRequest(t, router, http.MethodGet, "/internal/v1/apartments/99", "")
 	if missing.Code != http.StatusNotFound {
 		t.Fatalf("missing status = %d, want 404", missing.Code)
+	}
+}
+
+func TestInternalListApartmentsByFloors(t *testing.T) {
+	repository := newFakeOccupancyRepository()
+	first := repository.addApartment(1, "A0001", "VACANT")
+	first.Floor = occupancyInt32Ptr(1)
+	second := repository.addApartment(2, "A0002", "RENT")
+	second.Floor = occupancyInt32Ptr(1)
+	third := repository.addApartment(3, "A0003", "OCCUPIED")
+	third.Floor = occupancyInt32Ptr(2)
+	router := newInternalTestRouter(t, repository)
+
+	recorder := performInternalRequest(t, router, http.MethodGet, "/internal/v1/apartments/by-floor?floors=1", "")
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200; body=%s", recorder.Code, recorder.Body.String())
+	}
+	var items []handler.InternalApartment
+	if err := json.Unmarshal(recorder.Body.Bytes(), &items); err != nil {
+		t.Fatalf("decode by-floor response: %v", err)
+	}
+	if len(items) != 2 || items[0].ApartmentNumber != "A0001" || items[1].ApartmentNumber != "A0002" {
+		t.Fatalf("items = %+v, want A0001,A0002", items)
+	}
+
+	empty := performInternalRequest(t, router, http.MethodGet, "/internal/v1/apartments/by-floor?floors=9", "")
+	if empty.Code != http.StatusOK || strings.TrimSpace(empty.Body.String()) != "[]" {
+		t.Fatalf("empty = %d %s, want 200 []", empty.Code, empty.Body.String())
+	}
+
+	missing := performInternalRequest(t, router, http.MethodGet, "/internal/v1/apartments/by-floor", "")
+	if missing.Code != http.StatusBadRequest {
+		t.Fatalf("missing floors status = %d, want 400", missing.Code)
+	}
+	invalid := performInternalRequest(t, router, http.MethodGet, "/internal/v1/apartments/by-floor?floors=1,x", "")
+	if invalid.Code != http.StatusBadRequest {
+		t.Fatalf("invalid floors status = %d, want 400", invalid.Code)
 	}
 }
 

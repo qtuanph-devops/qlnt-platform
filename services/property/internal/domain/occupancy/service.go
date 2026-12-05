@@ -43,6 +43,19 @@ func (s *Service) GetApartmentByNumber(ctx context.Context, number string) (*Apa
 	return repository.GetApartmentByNumber(ctx, number)
 }
 
+// ListApartmentsByFloors returns apartments on the given floors ordered by
+// apartment ID. It is used by billing to resolve the core floors filter.
+func (s *Service) ListApartmentsByFloors(ctx context.Context, floors []int32) ([]Apartment, error) {
+	repository, err := s.repositoryOrError()
+	if err != nil {
+		return nil, err
+	}
+	if len(floors) == 0 {
+		return make([]Apartment, 0), nil
+	}
+	return repository.ListApartmentsByFloors(ctx, floors)
+}
+
 // ListOccupants returns the ACTIVE occupants of an apartment ordered by
 // resident ID.
 func (s *Service) ListOccupants(ctx context.Context, apartmentID int64) ([]Occupant, error) {

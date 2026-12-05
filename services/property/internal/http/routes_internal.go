@@ -15,6 +15,7 @@ func RegisterInternalRoutes(
 	residentHandler *handler.InternalResidentHandler,
 ) {
 	apartments := internal.Group("/apartments")
+	apartments.GET("/by-floor", apartmentHandler.ListByFloors)
 	apartments.GET("/by-number/:number", apartmentHandler.GetApartmentByNumber)
 	apartments.GET("/:id", apartmentHandler.GetApartment)
 	apartments.GET("/:id/occupants", apartmentHandler.ListOccupants)

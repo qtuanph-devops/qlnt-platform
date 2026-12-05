@@ -183,6 +183,57 @@ func TestOccupancyRepositoryIntegration(t *testing.T) {
 	})
 }
 
+func TestListApartmentsByFloorsIntegration(t *testing.T) {
+	dsn := strings.TrimSpace(os.Getenv("TEST_DATABASE_URL"))
+	if dsn == "" {
+		t.Skip("TEST_DATABASE_URL is not set; skipping PostgreSQL integration test")
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	pool, err := pgxpool.New(ctx, dsn)
+	if err != nil {
+		t.Fatalf("connect database: %v", err)
+	}
+	defer pool.Close()
+
+	var hasSchema bool
+	if err := pool.QueryRow(ctx, `SELECT to_regclass('public.apartments') IS NOT NULL`).Scan(&hasSchema); err != nil {
+		t.Fatalf("check schema: %v", err)
+	}
+	if !hasSchema {
+		t.Skip("property schema not found; run migrations first")
+	}
+
+	repository := NewPostgresRepository(pool, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	apartmentID, apartmentNumber := insertTestApartment(t, ctx, pool, domain.StatusVacant)
+
+	items, err := repository.ListApartmentsByFloors(ctx, []int32{1})
+	if err != nil {
+		t.Fatalf("list by floors: %v", err)
+	}
+	found := false
+	for _, item := range items {
+		if item.ID == apartmentID {
+			found = true
+			if item.ApartmentNumber != apartmentNumber {
+				t.Fatalf("number = %s, want %s", item.ApartmentNumber, apartmentNumber)
+			}
+		}
+	}
+	if !found {
+		t.Fatalf("apartment %d not found in floor 1 result", apartmentID)
+	}
+
+	empty, err := repository.ListApartmentsByFloors(ctx, nil)
+	if err != nil {
+		t.Fatalf("list by empty floors: %v", err)
+	}
+	if len(empty) != 0 {
+		t.Fatalf("empty floors returned %d rows", len(empty))
+	}
+}
+
 func insertTestApartment(t *testing.T, ctx context.Context, pool *pgxpool.Pool, status string) (int64, string) {
 	t.Helper()
 	number := fmt.Sprintf("TEST-%d", time.Now().UnixNano())

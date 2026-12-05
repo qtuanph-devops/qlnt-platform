@@ -61,6 +61,44 @@ func (r *PostgresRepository) GetApartmentByNumber(ctx context.Context, number st
 	return apartment, nil
 }
 
+// ListApartmentsByFloors returns apartment snapshots on the given floors
+// ordered by apartment ID.
+func (r *PostgresRepository) ListApartmentsByFloors(ctx context.Context, floors []int32) ([]domain.Apartment, error) {
+	if len(floors) == 0 {
+		return make([]domain.Apartment, 0), nil
+	}
+
+	rows, err := r.pool.Query(ctx, apartmentSelectColumns+`
+FROM apartments a
+WHERE a.floor = ANY($1::int4[])
+ORDER BY a.id`, floors)
+	if err != nil {
+		return nil, fmt.Errorf("query apartments by floors: %w", err)
+	}
+	defer rows.Close()
+
+	apartments := make([]domain.Apartment, 0)
+	for rows.Next() {
+		var apartment domain.Apartment
+		if err := rows.Scan(
+			&apartment.ID,
+			&apartment.ApartmentNumber,
+			&apartment.RoomNumber,
+			&apartment.Floor,
+			&apartment.Area,
+			&apartment.Status,
+			&apartment.Type,
+		); err != nil {
+			return nil, fmt.Errorf("scan apartment by floor: %w", err)
+		}
+		apartments = append(apartments, apartment)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate apartments by floors: %w", err)
+	}
+	return apartments, nil
+}
+
 // ListOccupants returns ACTIVE occupants ordered by resident ID. Missing
 // resident projections are skipped (join semantics), matching the
 // eventual-consistency decision for the public API.

@@ -14,6 +14,9 @@ type Repository interface {
 	// GetApartmentByNumber returns one apartment by exact, case-sensitive
 	// apartment number or ErrApartmentNotFound.
 	GetApartmentByNumber(ctx context.Context, number string) (*Apartment, error)
+	// ListApartmentsByFloors returns apartments on the given floors ordered by
+	// apartment ID. An empty floor list returns an empty slice.
+	ListApartmentsByFloors(ctx context.Context, floors []int32) ([]Apartment, error)
 	// ListOccupants returns ACTIVE occupants ordered by resident ID. It
 	// returns ErrApartmentNotFound when the apartment does not exist.
 	ListOccupants(ctx context.Context, apartmentID int64) ([]Occupant, error)
