@@ -46,10 +46,10 @@ Quản lý tài sản căn hộ và quan hệ cư dân–căn hộ. Đây là se
 Giữ tương thích với core:
 
 ```text
-GET    /api/apartments/list
-GET    /api/apartments/filter
-GET    /api/apartments/floors
-POST   /api/apartments/batch-update-status
+GET    /api/apartments/list                 (ROLE_ADMIN)
+GET    /api/apartments/filter               (ROLE_ADMIN)
+GET    /api/apartments/floors               (authenticated)
+POST   /api/apartments/batch-update-status  (ROLE_ADMIN)
 
 GET    /api/admin/apartment-list
 POST   /api/admin/apartment-list/add-apartment
@@ -62,6 +62,7 @@ DELETE /api/admin/apartment-list/delete/{id}
 ## API nội bộ
 
 ```text
+GET    /internal/v1/apartments
 GET    /internal/v1/apartments/{id}
 GET    /internal/v1/apartments/by-floor?floors=1,2
 GET    /internal/v1/apartments/by-number/{number}
@@ -70,17 +71,47 @@ POST   /internal/v1/apartments/{id}/occupants
 DELETE /internal/v1/apartments/{id}/occupants/{residentId}
 GET    /internal/v1/residents/{id}/apartments
 PUT    /internal/v1/residents/{id}/apartments
+POST   /internal/v1/residents/{id}/apartments/{apartmentNumber}/billing-complete
 PUT    /internal/v1/residents/{id}/projection
 DELETE /internal/v1/residents/{id}/projection
 ```
 
 Internal API yêu cầu header `X-Internal-Token`.
 
+### First-occupancy billing signal
+
+Khi occupancy ACTIVE đầu tiên của một căn hộ được tạo (qua assign hoặc sync),
+property ghi `apartment_occupancies.billing_status='PENDING'`; occupancy thứ hai
+trở đi ghi `DONE`. `PUT /internal/v1/residents/{id}/apartments` trả:
+
+```json
+{
+  "added": ["A0001"],
+  "removed": [],
+  "firstOccupancy": [
+    {"apartmentNumber": "A0001", "occupancyId": 42}
+  ],
+  "firstOccupancyApartmentNumbers": ["A0001"]
+}
+```
+
+`firstOccupancy` là trạng thái bền vững: nó liệt kê mọi occupancy ACTIVE còn
+`PENDING` của resident (kể cả từ lần sync trước), sắp theo apartment ID. Nhờ vậy
+retry sync sau khi billing fail vẫn thấy apartment cần tạo bill, còn second
+occupant đã `DONE` không bị trả lại. `firstOccupancyApartmentNumbers` chỉ giữ
+cho tương thích và chỉ liệt kê first occupancy tạo trong lần sync hiện tại.
+
+Sau khi billing tạo bill thành công, gọi
+`POST /internal/v1/residents/{id}/apartments/{apartmentNumber}/billing-complete`
+để set `DONE` (idempotent, 204; 404 nếu không có occupancy ACTIVE).
+
 ## Auth
 
 - JWT HS256, claim `role` (`ROLE_ADMIN`, `ROLE_USER`).
 - `/api/admin/**` yêu cầu `ROLE_ADMIN`.
-- Các endpoint `/api/**` còn lại yêu cầu authenticated.
+- `GET /api/apartments/list`, `GET /api/apartments/filter` và
+  `POST /api/apartments/batch-update-status` yêu cầu `ROLE_ADMIN` vì list/filter
+  trả tên cư dân (PII); các endpoint `/api/**` còn lại chỉ cần authenticated.
 - `/internal/v1/**` yêu cầu internal token.
 
 ## Biến môi trường

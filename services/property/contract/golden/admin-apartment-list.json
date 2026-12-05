@@ -6,6 +6,7 @@
     "floor": 1,
     "area": 20.0,
     "status": "VACANT",
+    "isActive": false,
     "billIds": [],
     "residentIds": [],
     "type": "KIOT"
@@ -17,6 +18,7 @@
     "floor": 1,
     "area": 25.5,
     "status": "RENT",
+    "isActive": true,
     "billIds": [],
     "residentIds": [
       101
@@ -30,6 +32,7 @@
     "floor": 2,
     "area": 45.0,
     "status": "OCCUPIED",
+    "isActive": true,
     "billIds": [],
     "residentIds": [
       102,
@@ -44,6 +47,7 @@
     "floor": 2,
     "area": 68.75,
     "status": "VACANT",
+    "isActive": false,
     "billIds": [],
     "residentIds": [],
     "type": "STANDARD"
@@ -55,6 +59,7 @@
     "floor": 15,
     "area": 120.0,
     "status": "VACANT",
+    "isActive": false,
     "billIds": [],
     "residentIds": [],
     "type": "PENHOUSE"

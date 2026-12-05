@@ -14,6 +14,8 @@ type Repository interface {
 	// GetApartmentByNumber returns one apartment by exact, case-sensitive
 	// apartment number or ErrApartmentNotFound.
 	GetApartmentByNumber(ctx context.Context, number string) (*Apartment, error)
+	// ListApartments returns every apartment ordered by apartment ID.
+	ListApartments(ctx context.Context) ([]Apartment, error)
 	// ListApartmentsByFloors returns apartments on the given floors ordered by
 	// apartment ID. An empty floor list returns an empty slice.
 	ListApartmentsByFloors(ctx context.Context, floors []int32) ([]Apartment, error)
@@ -36,6 +38,10 @@ type Repository interface {
 	// returns ErrResidentNotFound for a missing projection and
 	// *ApartmentNumberNotFoundError for the first unknown number.
 	SyncResidentApartments(ctx context.Context, residentID int64, apartmentNumbers []string) (SyncResult, error)
+	// MarkBillingComplete marks the resident's ACTIVE occupancy in
+	// apartmentNumber as billed. It is idempotent and returns
+	// ErrOccupancyNotFound when no ACTIVE occupancy exists for the pair.
+	MarkBillingComplete(ctx context.Context, residentID int64, apartmentNumber string) error
 	// UpsertProjection inserts or updates resident_projection. It never
 	// touches occupancies or the source residents table.
 	UpsertProjection(ctx context.Context, projection Projection) error

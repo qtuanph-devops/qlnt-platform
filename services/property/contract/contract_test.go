@@ -409,6 +409,15 @@ func (f *fakeOccupancyRepository) GetApartmentByNumber(_ context.Context, number
 	return f.apartments[id], nil
 }
 
+func (f *fakeOccupancyRepository) ListApartments(_ context.Context) ([]occupancydomain.Apartment, error) {
+	apartments := make([]occupancydomain.Apartment, 0, len(f.apartments))
+	for _, apartment := range f.apartments {
+		apartments = append(apartments, *apartment)
+	}
+	sort.Slice(apartments, func(i, j int) bool { return apartments[i].ID < apartments[j].ID })
+	return apartments, nil
+}
+
 func (f *fakeOccupancyRepository) ListApartmentsByFloors(_ context.Context, floors []int32) ([]occupancydomain.Apartment, error) {
 	wanted := make(map[int32]bool, len(floors))
 	for _, floor := range floors {
@@ -488,6 +497,18 @@ func (f *fakeOccupancyRepository) UpsertProjection(_ context.Context, projection
 		return occupancydomain.ErrResidentNotFound
 	}
 	return nil
+}
+
+func (f *fakeOccupancyRepository) MarkBillingComplete(_ context.Context, residentID int64, apartmentNumber string) error {
+	if !f.residents[residentID] {
+		return occupancydomain.ErrResidentNotFound
+	}
+	for _, apartment := range f.residentAparts[residentID] {
+		if apartment.ApartmentNumber == apartmentNumber {
+			return nil
+		}
+	}
+	return occupancydomain.ErrOccupancyNotFound
 }
 
 func (f *fakeOccupancyRepository) DeleteProjection(_ context.Context, _ int64) error {
@@ -620,7 +641,7 @@ func decodeJSON(data []byte) (any, error) {
 }
 
 func TestContractApartmentReadsMatchGolden(t *testing.T) {
-	router := newContractRouter(t, testRoleUser, newFakeApartmentRepository(), newFakeOccupancyRepository())
+	router := newContractRouter(t, testRoleAdmin, newFakeApartmentRepository(), newFakeOccupancyRepository())
 
 	filterQuery := url.Values{}
 	filterQuery.Set("status", "VACANT|RENT")
@@ -653,7 +674,7 @@ func TestContractApartmentReadsMatchGolden(t *testing.T) {
 }
 
 func TestContractApartmentListKeepsDecimalArea(t *testing.T) {
-	router := newContractRouter(t, testRoleUser, newFakeApartmentRepository(), newFakeOccupancyRepository())
+	router := newContractRouter(t, testRoleAdmin, newFakeApartmentRepository(), newFakeOccupancyRepository())
 
 	recorder := performRequest(t, router, http.MethodGet, "/api/apartments/list", "", nil)
 	requireStatus(t, recorder, http.StatusOK)
@@ -661,6 +682,22 @@ func TestContractApartmentListKeepsDecimalArea(t *testing.T) {
 	if !strings.Contains(recorder.Body.String(), `"area":20.0`) {
 		t.Fatalf("area must serialize as 20.0, body = %s", recorder.Body.String())
 	}
+}
+
+func TestContractApartmentReadAuthorization(t *testing.T) {
+	router := newContractRouter(t, testRoleUser, newFakeApartmentRepository(), newFakeOccupancyRepository())
+
+	for _, path := range []string{
+		"/api/apartments/list",
+		"/api/apartments/filter",
+	} {
+		recorder := performRequest(t, router, http.MethodGet, path, "", nil)
+		requireStatus(t, recorder, http.StatusForbidden)
+	}
+
+	// Floors carries no resident PII and stays available to authenticated users.
+	recorder := performRequest(t, router, http.MethodGet, "/api/apartments/floors", "", nil)
+	requireStatus(t, recorder, http.StatusOK)
 }
 
 func TestContractAdminApartmentGolden(t *testing.T) {
@@ -791,6 +828,19 @@ func TestContractBatchUpdateStatusAsAdmin(t *testing.T) {
 func TestContractInternalApartmentShape(t *testing.T) {
 	router := newContractRouter(t, testRoleUser, newFakeApartmentRepository(), newFakeOccupancyRepository())
 
+	t.Run("list apartments", func(t *testing.T) {
+		recorder := performRequest(t, router, http.MethodGet, "/internal/v1/apartments", "", internalHeaders())
+		requireStatus(t, recorder, http.StatusOK)
+
+		var items []handler.InternalApartment
+		if err := json.Unmarshal(recorder.Body.Bytes(), &items); err != nil {
+			t.Fatalf("decode list apartments: %v", err)
+		}
+		if len(items) != 1 || items[0].ID != 3 || items[0].ApartmentNumber != "A0003" {
+			t.Fatalf("items = %+v, want apartment 3", items)
+		}
+	})
+
 	t.Run("get apartment", func(t *testing.T) {
 		recorder := performRequest(t, router, http.MethodGet, "/internal/v1/apartments/3", "", internalHeaders())
 		requireStatus(t, recorder, http.StatusOK)
@@ -812,6 +862,7 @@ func TestContractInternalApartmentShape(t *testing.T) {
 		assertJSONEqual(t, []byte(`{
 			"added": ["A0003"],
 			"removed": [],
+			"firstOccupancy": [],
 			"firstOccupancyApartmentNumbers": []
 		}`), recorder.Body.Bytes())
 	})
@@ -849,6 +900,7 @@ func TestRouterRegistersPropertyRoutes(t *testing.T) {
 		{http.MethodGet, "/api/admin/apartment-list/edit-apartment/:id"},
 		{http.MethodPost, "/api/admin/apartment-list/edit-apartment"},
 		{http.MethodDelete, "/api/admin/apartment-list/delete/:id"},
+		{http.MethodGet, "/internal/v1/apartments"},
 		{http.MethodGet, "/internal/v1/apartments/:id"},
 		{http.MethodGet, "/internal/v1/apartments/by-number/:number"},
 		{http.MethodGet, "/internal/v1/apartments/:id/occupants"},
@@ -856,6 +908,7 @@ func TestRouterRegistersPropertyRoutes(t *testing.T) {
 		{http.MethodDelete, "/internal/v1/apartments/:id/occupants/:residentId"},
 		{http.MethodGet, "/internal/v1/residents/:id/apartments"},
 		{http.MethodPut, "/internal/v1/residents/:id/apartments"},
+		{http.MethodPost, "/internal/v1/residents/:id/apartments/:apartmentNumber/billing-complete"},
 		{http.MethodPut, "/internal/v1/residents/:id/projection"},
 		{http.MethodDelete, "/internal/v1/residents/:id/projection"},
 	}

@@ -184,11 +184,25 @@ WHERE id = $1`, id, referenceCode, r.qrBaseURL); err != nil {
 	return bill, nil
 }
 
-// Update changes the editable fields and returns the updated bill.
+// Update changes the editable fields and returns the updated bill. PAID bills
+// and bills with a successful payment are immutable so the ledger cannot
+// diverge from the bill.
 func (r *Repository) Update(ctx context.Context, id int64, input domain.UpdateBillInput) (*domain.Bill, error) {
 	var bill *domain.Bill
 	err := r.withTx(ctx, func(tx pgx.Tx) error {
-		tag, err := tx.Exec(ctx, `UPDATE bills
+		status, err := lockBillStatusTx(ctx, tx, id)
+		if err != nil {
+			return err
+		}
+		hasPayment, err := billHasSuccessfulPaymentTx(ctx, tx, id)
+		if err != nil {
+			return err
+		}
+		if status == domain.StatusPaid || hasPayment {
+			return domain.ErrPaidBillImmutable
+		}
+
+		if _, err := tx.Exec(ctx, `UPDATE bills
 SET apartment_number = $2,
     apartment_id = $3,
     bill_type = $4,
@@ -204,12 +218,8 @@ WHERE id = $1`,
 			input.Amount.String(),
 			input.DueDate,
 			input.Description,
-		)
-		if err != nil {
+		); err != nil {
 			return fmt.Errorf("update bill: %w", err)
-		}
-		if tag.RowsAffected() == 0 {
-			return domain.ErrNotFound
 		}
 		updated, err := getBillTx(ctx, tx, id)
 		if err != nil {
@@ -224,15 +234,26 @@ WHERE id = $1`,
 	return bill, nil
 }
 
-// Delete removes a bill if present. It is idempotent.
+// Delete removes a bill if present. It is idempotent. A bill with payment
+// ledger rows is never deleted: doing so would destroy financial history.
 func (r *Repository) Delete(ctx context.Context, id int64) error {
 	err := r.withTx(ctx, func(tx pgx.Tx) error {
-		var deletedID int64
-		err := tx.QueryRow(ctx, `DELETE FROM bills WHERE id = $1 RETURNING id`, id).Scan(&deletedID)
-		if err != nil {
-			if errors.Is(err, pgx.ErrNoRows) {
+		if _, err := lockBillStatusTx(ctx, tx, id); err != nil {
+			if errors.Is(err, domain.ErrNotFound) {
 				return nil
 			}
+			return err
+		}
+		hasPayments, err := billHasPaymentsTx(ctx, tx, id)
+		if err != nil {
+			return err
+		}
+		if hasPayments {
+			return domain.ErrHasPayments
+		}
+
+		var deletedID int64
+		if err := tx.QueryRow(ctx, `DELETE FROM bills WHERE id = $1 RETURNING id`, id).Scan(&deletedID); err != nil {
 			return fmt.Errorf("delete bill: %w", err)
 		}
 		return insertOutboxTx(ctx, tx, "bill", deletedID, "bill.deleted", map[string]any{
@@ -279,7 +300,7 @@ func (r *Repository) ConfirmPayment(ctx context.Context, input domain.ManualPaym
 			if err := lockRequestTx(ctx, tx, input.RequestID); err != nil {
 				return err
 			}
-			existing, err := findRequestBillTx(ctx, tx, input.RequestID)
+			existing, err := findRequestBillTx(ctx, tx, input.RequestID, input.BillID)
 			if err != nil {
 				return err
 			}
@@ -289,15 +310,18 @@ func (r *Repository) ConfirmPayment(ctx context.Context, input domain.ManualPaym
 			}
 		}
 
-		var currentStatus string
-		err := tx.QueryRow(ctx, `SELECT status FROM bills WHERE id = $1 FOR UPDATE`, input.BillID).Scan(&currentStatus)
+		currentStatus, err := lockBillStatusTx(ctx, tx, input.BillID)
 		if err != nil {
-			if errors.Is(err, pgx.ErrNoRows) {
-				return domain.ErrNotFound
-			}
-			return fmt.Errorf("lock bill: %w", err)
+			return err
 		}
-		if currentStatus == string(domain.StatusPaid) {
+		if currentStatus == domain.StatusPaid {
+			return domain.ErrAlreadyPaid
+		}
+		hasPayment, err := billHasSuccessfulPaymentTx(ctx, tx, input.BillID)
+		if err != nil {
+			return err
+		}
+		if hasPayment {
 			return domain.ErrAlreadyPaid
 		}
 
@@ -330,7 +354,7 @@ WHERE id = $1`, input.BillID); err != nil {
 		}
 
 		if input.RequestID != "" {
-			if err := saveRequestTx(ctx, tx, input.RequestID, "manual-payment", map[string]any{
+			if err := saveRequestTx(ctx, tx, input.RequestID, "manual-payment", &current.ID, map[string]any{
 				"billId": current.ID,
 			}); err != nil {
 				return err
@@ -467,38 +491,121 @@ func lockRequestTx(ctx context.Context, tx pgx.Tx, requestID string) error {
 	return nil
 }
 
-func findRequestBillTx(ctx context.Context, tx pgx.Tx, requestID string) (*domain.Bill, error) {
-	var raw []byte
-	err := tx.QueryRow(ctx, `SELECT response FROM billing_requests WHERE request_id = $1`, requestID).Scan(&raw)
+const (
+	requestTypeFirstOccupancy = "first-occupancy"
+	requestTypeManualPayment  = "manual-payment"
+)
+
+type billingRequestRow struct {
+	RequestType string
+	BillID      *int64
+	Response    []byte
+}
+
+func loadBillingRequestTx(ctx context.Context, tx pgx.Tx, requestID string) (*billingRequestRow, error) {
+	var row billingRequestRow
+	err := tx.QueryRow(ctx,
+		`SELECT request_type, bill_id, response FROM billing_requests WHERE request_id = $1`,
+		requestID,
+	).Scan(&row.RequestType, &row.BillID, &row.Response)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, nil
 		}
 		return nil, fmt.Errorf("check billing request: %w", err)
 	}
-	if len(raw) == 0 {
-		return nil, nil
+	if len(row.Response) == 0 {
+		return nil, fmt.Errorf("%w: request %q has an empty response", domain.ErrCorruptBillingRequest, requestID)
 	}
+	return &row, nil
+}
+
+func loadBillingRequestForTypeTx(
+	ctx context.Context,
+	tx pgx.Tx,
+	requestID, requestType string,
+) (*billingRequestRow, error) {
+	row, err := loadBillingRequestTx(ctx, tx, requestID)
+	if err != nil || row == nil {
+		return row, err
+	}
+	if row.RequestType != requestType {
+		return nil, fmt.Errorf("%w: request %q is %q, not %q",
+			domain.ErrRequestTypeMismatch, requestID, row.RequestType, requestType)
+	}
+	return row, nil
+}
+
+func findRequestBillTx(ctx context.Context, tx pgx.Tx, requestID string, billID int64) (*domain.Bill, error) {
+	row, err := loadBillingRequestForTypeTx(ctx, tx, requestID, requestTypeManualPayment)
+	if err != nil || row == nil {
+		return nil, err
+	}
+	if row.BillID != nil && *row.BillID != billID {
+		return nil, fmt.Errorf("%w: request %q settled bill %d, not %d",
+			domain.ErrRequestBillMismatch, requestID, *row.BillID, billID)
+	}
+
 	var response struct {
 		BillID int64 `json:"billId"`
 	}
-	if err := json.Unmarshal(raw, &response); err != nil || response.BillID == 0 {
-		return nil, nil
+	if err := json.Unmarshal(row.Response, &response); err != nil {
+		return nil, fmt.Errorf("%w: decode manual-payment response for %q: %v",
+			domain.ErrCorruptBillingRequest, requestID, err)
+	}
+	if response.BillID <= 0 {
+		return nil, fmt.Errorf("%w: manual-payment response for %q has no billId",
+			domain.ErrCorruptBillingRequest, requestID)
+	}
+	if row.BillID != nil && *row.BillID != response.BillID {
+		return nil, fmt.Errorf("%w: manual-payment response for %q disagrees with billing_requests.bill_id",
+			domain.ErrCorruptBillingRequest, requestID)
+	}
+	if response.BillID != billID {
+		return nil, fmt.Errorf("%w: request %q settled bill %d, not %d",
+			domain.ErrRequestBillMismatch, requestID, response.BillID, billID)
 	}
 	return getBillTx(ctx, tx, response.BillID)
 }
 
-func saveRequestTx(ctx context.Context, tx pgx.Tx, requestID, requestType string, response any) error {
+func saveRequestTx(
+	ctx context.Context,
+	tx pgx.Tx,
+	requestID, requestType string,
+	billID *int64,
+	response any,
+) error {
 	raw, err := json.Marshal(response)
 	if err != nil {
 		return fmt.Errorf("marshal billing request response: %w", err)
 	}
-	if _, err := tx.Exec(ctx, `INSERT INTO billing_requests (request_id, request_type, response)
-VALUES ($1, $2, $3::jsonb)
-ON CONFLICT (request_id) DO UPDATE
-SET response = EXCLUDED.response,
-    updated_at = now()`, requestID, requestType, string(raw)); err != nil {
+
+	var insertedType string
+	err = tx.QueryRow(ctx, `INSERT INTO billing_requests (request_id, request_type, bill_id, response)
+VALUES ($1, $2, $3, $4::jsonb)
+ON CONFLICT (request_id) DO NOTHING
+RETURNING request_type`, requestID, requestType, billID, string(raw)).Scan(&insertedType)
+	if err == nil {
+		return nil
+	}
+	if !errors.Is(err, pgx.ErrNoRows) {
 		return fmt.Errorf("save billing request: %w", err)
+	}
+
+	row, err := loadBillingRequestTx(ctx, tx, requestID)
+	if err != nil {
+		return err
+	}
+	if row == nil {
+		return fmt.Errorf("save billing request %q: conflict but no existing row", requestID)
+	}
+	if row.RequestType != requestType {
+		return fmt.Errorf("%w: request %q is %q, not %q",
+			domain.ErrRequestTypeMismatch, requestID, row.RequestType, requestType)
+	}
+	if billID != nil && row.BillID != nil && *row.BillID != *billID {
+		return fmt.Errorf("%w: request %q settled bill %d, not %d",
+			domain.ErrRequestBillMismatch, requestID, *row.BillID, *billID)
 	}
 	return nil
 }

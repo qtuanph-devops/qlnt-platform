@@ -379,6 +379,14 @@ func writeServiceError(c *gin.Context, logger *slog.Logger, err error) {
 		platform.AbortWithError(c, http.StatusServiceUnavailable, "property service unavailable")
 	case errors.Is(err, domain.ErrPropertyUnauthorized):
 		platform.AbortWithError(c, http.StatusBadGateway, "property service unauthorized")
+	case errors.Is(err, domain.ErrHasPayments):
+		platform.AbortWithError(c, http.StatusConflict, "Không thể xóa hóa đơn đã có thanh toán")
+	case errors.Is(err, domain.ErrPaidBillImmutable):
+		platform.AbortWithError(c, http.StatusConflict, "Không thể thay đổi hóa đơn đã thanh toán")
+	case errors.Is(err, domain.ErrRequestTypeMismatch):
+		platform.AbortWithError(c, http.StatusConflict, "requestId đã được dùng cho thao tác khác")
+	case errors.Is(err, domain.ErrRequestBillMismatch):
+		platform.AbortWithError(c, http.StatusConflict, "requestId đã được dùng cho hóa đơn khác")
 	default:
 		logger.Error("billing request failed",
 			"method", c.Request.Method,
@@ -402,6 +410,14 @@ func writeInternalError(c *gin.Context, logger *slog.Logger, err error) {
 		platform.AbortWithError(c, http.StatusServiceUnavailable, "property service unavailable")
 	case errors.Is(err, domain.ErrPropertyUnauthorized):
 		platform.AbortWithError(c, http.StatusBadGateway, "property service unauthorized")
+	case errors.Is(err, domain.ErrHasPayments):
+		platform.AbortWithError(c, http.StatusConflict, "bill has payments")
+	case errors.Is(err, domain.ErrPaidBillImmutable):
+		platform.AbortWithError(c, http.StatusConflict, "paid bill is immutable")
+	case errors.Is(err, domain.ErrRequestTypeMismatch):
+		platform.AbortWithError(c, http.StatusConflict, "requestId already used by another request type")
+	case errors.Is(err, domain.ErrRequestBillMismatch):
+		platform.AbortWithError(c, http.StatusConflict, "requestId already used for another bill")
 	default:
 		logger.Error("internal billing request failed",
 			"method", c.Request.Method,

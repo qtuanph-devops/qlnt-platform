@@ -7,6 +7,7 @@ import (
 	"reflect"
 	"testing"
 
+	domain "github.com/qtuanph-devops/qlnt-platform/services/property/internal/domain/occupancy"
 	"github.com/qtuanph-devops/qlnt-platform/services/property/internal/http/handler"
 )
 
@@ -232,6 +233,20 @@ func TestInternalUpsertResidentProjectionPathMismatch(t *testing.T) {
 	}
 }
 
+func TestInternalUpsertResidentProjectionRejectsBlankFullName(t *testing.T) {
+	repository := newFakeOccupancyRepository()
+	router := newInternalTestRouter(t, repository)
+
+	recorder := performInternalRequest(t, router, http.MethodPut,
+		"/internal/v1/residents/5/projection", `{"residentId":5,"fullName":"   ","email":"an@example.com","role":"RESIDENT"}`)
+	if recorder.Code != http.StatusBadRequest {
+		t.Fatalf("status = %d, want 400; body=%s", recorder.Code, recorder.Body.String())
+	}
+	if repository.upsertProjectionCalls != 0 {
+		t.Fatalf("upsert calls = %d, want 0", repository.upsertProjectionCalls)
+	}
+}
+
 func TestInternalUpsertResidentProjectionRepositoryError(t *testing.T) {
 	repository := newFakeOccupancyRepository()
 	repository.upsertProjectionErr = errors.New("boom")
@@ -284,5 +299,233 @@ func TestInternalDeleteResidentProjectionDoesNotTouchOccupancy(t *testing.T) {
 	}
 	if _, ok := repository.residents[5]; ok {
 		t.Fatalf("projection still present")
+	}
+}
+
+func TestInternalSyncFirstOccupancyReturnsPendingOccupancy(t *testing.T) {
+	repository := newFakeOccupancyRepository()
+	repository.addApartment(1, "A0001", "VACANT")
+	repository.addResident(101, "Nguyễn Văn An")
+	router := newInternalTestRouter(t, repository)
+
+	recorder := performInternalRequest(t, router, http.MethodPut,
+		"/internal/v1/residents/101/apartments", `{"apartmentNumbers":["A0001"]}`)
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200; body=%s", recorder.Code, recorder.Body.String())
+	}
+
+	var response handler.SyncResidentApartmentsResponse
+	if err := json.Unmarshal(recorder.Body.Bytes(), &response); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
+	if !reflect.DeepEqual(response.FirstOccupancyApartmentNumbers, []string{"A0001"}) {
+		t.Fatalf("firstOccupancyApartmentNumbers = %v, want [A0001]", response.FirstOccupancyApartmentNumbers)
+	}
+	if len(response.FirstOccupancy) != 1 {
+		t.Fatalf("firstOccupancy = %+v, want one entry", response.FirstOccupancy)
+	}
+	entry := response.FirstOccupancy[0]
+	if entry.ApartmentNumber != "A0001" {
+		t.Fatalf("apartmentNumber = %q, want A0001", entry.ApartmentNumber)
+	}
+	if entry.OccupancyID <= 0 || entry.OccupancyID != repository.occupancyIDOf(1, 101) {
+		t.Fatalf("occupancyId = %d, want %d", entry.OccupancyID, repository.occupancyIDOf(1, 101))
+	}
+	if got := repository.billingStatusOf(1, 101); got != domain.BillingStatusPending {
+		t.Fatalf("billing status = %q, want PENDING", got)
+	}
+}
+
+func TestInternalSyncSecondOccupantIsDoneAndNotPending(t *testing.T) {
+	repository := newFakeOccupancyRepository()
+	repository.addApartment(1, "A0001", "VACANT")
+	repository.addResident(101, "Nguyễn Văn An")
+	repository.addResident(102, "Trần Thị Bình")
+	router := newInternalTestRouter(t, repository)
+
+	firstOccupant := performInternalRequest(t, router, http.MethodPut,
+		"/internal/v1/residents/101/apartments", `{"apartmentNumbers":["A0001"]}`)
+	if firstOccupant.Code != http.StatusOK {
+		t.Fatalf("first occupant status = %d, want 200", firstOccupant.Code)
+	}
+
+	secondOccupant := performInternalRequest(t, router, http.MethodPut,
+		"/internal/v1/residents/102/apartments", `{"apartmentNumbers":["A0001"]}`)
+	if secondOccupant.Code != http.StatusOK {
+		t.Fatalf("second occupant status = %d, want 200", secondOccupant.Code)
+	}
+
+	var response handler.SyncResidentApartmentsResponse
+	if err := json.Unmarshal(secondOccupant.Body.Bytes(), &response); err != nil {
+		t.Fatalf("decode second occupant response: %v", err)
+	}
+	if len(response.FirstOccupancyApartmentNumbers) != 0 {
+		t.Fatalf("firstOccupancyApartmentNumbers = %v, want empty", response.FirstOccupancyApartmentNumbers)
+	}
+	if len(response.FirstOccupancy) != 0 {
+		t.Fatalf("firstOccupancy = %+v, want empty", response.FirstOccupancy)
+	}
+	if got := repository.billingStatusOf(1, 102); got != domain.BillingStatusDone {
+		t.Fatalf("second occupant billing status = %q, want DONE", got)
+	}
+}
+
+func TestInternalSyncRetryReturnsSamePendingOccupancy(t *testing.T) {
+	repository := newFakeOccupancyRepository()
+	repository.addApartment(1, "A0001", "VACANT")
+	repository.addResident(101, "Nguyễn Văn An")
+	router := newInternalTestRouter(t, repository)
+
+	body := `{"apartmentNumbers":["A0001"]}`
+	first := performInternalRequest(t, router, http.MethodPut, "/internal/v1/residents/101/apartments", body)
+	if first.Code != http.StatusOK {
+		t.Fatalf("first status = %d, want 200", first.Code)
+	}
+	var firstResponse handler.SyncResidentApartmentsResponse
+	if err := json.Unmarshal(first.Body.Bytes(), &firstResponse); err != nil {
+		t.Fatalf("decode first response: %v", err)
+	}
+	if len(firstResponse.FirstOccupancy) != 1 {
+		t.Fatalf("first firstOccupancy = %+v, want one entry", firstResponse.FirstOccupancy)
+	}
+
+	retry := performInternalRequest(t, router, http.MethodPut, "/internal/v1/residents/101/apartments", body)
+	if retry.Code != http.StatusOK {
+		t.Fatalf("retry status = %d, want 200", retry.Code)
+	}
+	var retryResponse handler.SyncResidentApartmentsResponse
+	if err := json.Unmarshal(retry.Body.Bytes(), &retryResponse); err != nil {
+		t.Fatalf("decode retry response: %v", err)
+	}
+	if len(retryResponse.Added) != 0 || len(retryResponse.Removed) != 0 {
+		t.Fatalf("retry diff is not empty: %+v", retryResponse)
+	}
+	if len(retryResponse.FirstOccupancyApartmentNumbers) != 0 {
+		t.Fatalf("retry firstOccupancyApartmentNumbers = %v, want empty",
+			retryResponse.FirstOccupancyApartmentNumbers)
+	}
+	if !reflect.DeepEqual(retryResponse.FirstOccupancy, firstResponse.FirstOccupancy) {
+		t.Fatalf("retry firstOccupancy = %+v, want %+v",
+			retryResponse.FirstOccupancy, firstResponse.FirstOccupancy)
+	}
+}
+
+func TestInternalCompleteBillingClearsPendingSignal(t *testing.T) {
+	repository := newFakeOccupancyRepository()
+	repository.addApartment(1, "A0001", "VACANT")
+	repository.addResident(101, "Nguyễn Văn An")
+	router := newInternalTestRouter(t, repository)
+
+	body := `{"apartmentNumbers":["A0001"]}`
+	if recorder := performInternalRequest(t, router, http.MethodPut,
+		"/internal/v1/residents/101/apartments", body); recorder.Code != http.StatusOK {
+		t.Fatalf("sync status = %d, want 200", recorder.Code)
+	}
+
+	complete := performInternalRequest(t, router, http.MethodPost,
+		"/internal/v1/residents/101/apartments/A0001/billing-complete", "")
+	if complete.Code != http.StatusNoContent {
+		t.Fatalf("billing-complete status = %d, want 204; body=%s", complete.Code, complete.Body.String())
+	}
+	if complete.Body.Len() != 0 {
+		t.Fatalf("billing-complete body = %q, want empty", complete.Body.String())
+	}
+	if got := repository.billingStatusOf(1, 101); got != domain.BillingStatusDone {
+		t.Fatalf("billing status after complete = %q, want DONE", got)
+	}
+	if repository.lastMarkBillingResidentID != 101 || repository.lastMarkBillingApartmentNumber != "A0001" {
+		t.Fatalf("billing-complete called with resident %d apartment %q",
+			repository.lastMarkBillingResidentID, repository.lastMarkBillingApartmentNumber)
+	}
+
+	synced := performInternalRequest(t, router, http.MethodPut,
+		"/internal/v1/residents/101/apartments", body)
+	if synced.Code != http.StatusOK {
+		t.Fatalf("post-complete sync status = %d, want 200", synced.Code)
+	}
+	var response handler.SyncResidentApartmentsResponse
+	if err := json.Unmarshal(synced.Body.Bytes(), &response); err != nil {
+		t.Fatalf("decode post-complete response: %v", err)
+	}
+	if len(response.FirstOccupancy) != 0 {
+		t.Fatalf("firstOccupancy after complete = %+v, want empty", response.FirstOccupancy)
+	}
+
+	again := performInternalRequest(t, router, http.MethodPost,
+		"/internal/v1/residents/101/apartments/A0001/billing-complete", "")
+	if again.Code != http.StatusNoContent {
+		t.Fatalf("idempotent billing-complete status = %d, want 204", again.Code)
+	}
+	if repository.markBillingCompleteCalls != 2 {
+		t.Fatalf("billing-complete calls = %d, want 2", repository.markBillingCompleteCalls)
+	}
+}
+
+func TestInternalSyncDoesNotResetBillingComplete(t *testing.T) {
+	repository := newFakeOccupancyRepository()
+	repository.addApartment(1, "A0001", "VACANT")
+	repository.addApartment(2, "A0002", "VACANT")
+	repository.addResident(101, "Nguyễn Văn An")
+	router := newInternalTestRouter(t, repository)
+
+	if recorder := performInternalRequest(t, router, http.MethodPut,
+		"/internal/v1/residents/101/apartments", `{"apartmentNumbers":["A0001"]}`); recorder.Code != http.StatusOK {
+		t.Fatalf("first sync status = %d, want 200", recorder.Code)
+	}
+	if recorder := performInternalRequest(t, router, http.MethodPost,
+		"/internal/v1/residents/101/apartments/A0001/billing-complete", ""); recorder.Code != http.StatusNoContent {
+		t.Fatalf("billing-complete status = %d, want 204", recorder.Code)
+	}
+
+	recorder := performInternalRequest(t, router, http.MethodPut,
+		"/internal/v1/residents/101/apartments", `{"apartmentNumbers":["A0001","A0002"]}`)
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("second sync status = %d, want 200", recorder.Code)
+	}
+	var response handler.SyncResidentApartmentsResponse
+	if err := json.Unmarshal(recorder.Body.Bytes(), &response); err != nil {
+		t.Fatalf("decode second sync response: %v", err)
+	}
+	if !reflect.DeepEqual(response.FirstOccupancyApartmentNumbers, []string{"A0002"}) {
+		t.Fatalf("firstOccupancyApartmentNumbers = %v, want [A0002]", response.FirstOccupancyApartmentNumbers)
+	}
+	if len(response.FirstOccupancy) != 1 || response.FirstOccupancy[0].ApartmentNumber != "A0002" {
+		t.Fatalf("firstOccupancy = %+v, want only A0002", response.FirstOccupancy)
+	}
+	if got := repository.billingStatusOf(1, 101); got != domain.BillingStatusDone {
+		t.Fatalf("A0001 billing status = %q, want DONE", got)
+	}
+	if got := repository.billingStatusOf(2, 101); got != domain.BillingStatusPending {
+		t.Fatalf("A0002 billing status = %q, want PENDING", got)
+	}
+}
+
+func TestInternalCompleteBillingWithoutActiveOccupancy(t *testing.T) {
+	repository := newFakeOccupancyRepository()
+	repository.addApartment(1, "A0001", "RENT")
+	repository.addResident(101, "Nguyễn Văn An")
+	router := newInternalTestRouter(t, repository)
+
+	recorder := performInternalRequest(t, router, http.MethodPost,
+		"/internal/v1/residents/101/apartments/A0001/billing-complete", "")
+	if recorder.Code != http.StatusNotFound {
+		t.Fatalf("status = %d, want 404; body=%s", recorder.Code, recorder.Body.String())
+	}
+	if message := decodeInternalError(t, recorder); message != "not found" {
+		t.Fatalf("error = %q, want not found", message)
+	}
+}
+
+func TestInternalCompleteBillingInvalidResidentID(t *testing.T) {
+	repository := newFakeOccupancyRepository()
+	router := newInternalTestRouter(t, repository)
+
+	recorder := performInternalRequest(t, router, http.MethodPost,
+		"/internal/v1/residents/0/apartments/A0001/billing-complete", "")
+	if recorder.Code != http.StatusBadRequest {
+		t.Fatalf("status = %d, want 400; body=%s", recorder.Code, recorder.Body.String())
+	}
+	if repository.markBillingCompleteCalls != 0 {
+		t.Fatalf("billing-complete calls = %d, want 0", repository.markBillingCompleteCalls)
 	}
 }

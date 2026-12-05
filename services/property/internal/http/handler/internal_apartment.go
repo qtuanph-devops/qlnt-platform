@@ -97,6 +97,21 @@ func (h *InternalApartmentHandler) GetApartmentByNumber(c *gin.Context) {
 	c.JSON(http.StatusOK, toInternalApartment(apartment))
 }
 
+// ListApartments handles GET /internal/v1/apartments.
+func (h *InternalApartmentHandler) ListApartments(c *gin.Context) {
+	apartments, err := h.service.ListApartments(c.Request.Context())
+	if err != nil {
+		h.writeError(c, err)
+		return
+	}
+
+	items := make([]InternalApartment, 0, len(apartments))
+	for i := range apartments {
+		items = append(items, toInternalApartment(&apartments[i]))
+	}
+	c.JSON(http.StatusOK, items)
+}
+
 // ListByFloors handles GET /internal/v1/apartments/by-floor?floors=1,2.
 // Invalid or missing floors are rejected with 400 so a caller never silently
 // receives an unfiltered apartment list.
@@ -217,9 +232,10 @@ func (h *InternalApartmentHandler) writeError(c *gin.Context, err error) {
 // error contract. Unknown errors never leak their message.
 func abortInternalServiceError(c *gin.Context, logger *slog.Logger, err error) {
 	switch {
-	case errors.Is(err, domain.ErrApartmentNotFound), errors.Is(err, domain.ErrResidentNotFound):
+	case errors.Is(err, domain.ErrApartmentNotFound), errors.Is(err, domain.ErrResidentNotFound),
+		errors.Is(err, domain.ErrOccupancyNotFound):
 		platform.AbortWithError(c, http.StatusNotFound, "not found")
-	case errors.Is(err, domain.ErrInvalidResidentID), errors.Is(err, domain.ErrResidentIDMismatch):
+	case errors.Is(err, domain.ErrInvalidResidentID), errors.Is(err, domain.ErrResidentIDMismatch), errors.Is(err, domain.ErrInvalidProjection):
 		platform.AbortWithError(c, http.StatusBadRequest, err.Error())
 	default:
 		logger.Error("internal request failed",

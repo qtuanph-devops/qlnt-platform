@@ -176,6 +176,36 @@ func int32Ptr(value int32) *int32       { return &value }
 func float64Ptr(value float64) *float64 { return &value }
 func stringPtr(value string) *string    { return &value }
 
+func TestApartmentListAndFilterRequireAdmin(t *testing.T) {
+	repository := &fakeRepository{apartments: []domain.Apartment{}, floors: []int32{1}}
+	router := newTestRouter(t, repository, testRoleUser)
+
+	for _, path := range []string{"/api/apartments/list", "/api/apartments/filter"} {
+		recorder := performRequest(router, http.MethodGet, path, "", "")
+		if recorder.Code != http.StatusForbidden {
+			t.Fatalf("%s status = %d, want 403; body=%s", path, recorder.Code, recorder.Body.String())
+		}
+	}
+
+	recorder := performRequest(router, http.MethodGet, "/api/apartments/floors", "", "")
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("floors status = %d, want 200", recorder.Code)
+	}
+}
+
+func TestApartmentListReturnsInternalErrorWithoutSQLDetails(t *testing.T) {
+	repository := &fakeRepository{listErr: errors.New("duplicate key value violates unique constraint")}
+	router := newTestRouter(t, repository, testRoleAdmin)
+
+	recorder := performRequest(router, http.MethodGet, "/api/apartments/list", "", "")
+	if recorder.Code != http.StatusInternalServerError {
+		t.Fatalf("status = %d, want 500", recorder.Code)
+	}
+	if body := recorder.Body.String(); body != "Runtime Exception occurred: internal server error" {
+		t.Fatalf("body = %q", body)
+	}
+}
+
 func TestListShapeAndResidentName(t *testing.T) {
 	repository := &fakeRepository{
 		apartments: []domain.Apartment{

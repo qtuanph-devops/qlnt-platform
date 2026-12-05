@@ -183,7 +183,7 @@ func TestAdminListReturnsRawApartmentShape(t *testing.T) {
 
 	expectedKeys := []string{
 		"id", "apartmentNumber", "roomNumber", "floor", "area",
-		"status", "billIds", "residentIds", "type",
+		"status", "isActive", "billIds", "residentIds", "type",
 	}
 	for _, item := range items {
 		assertAdminKeys(t, item, expectedKeys)
@@ -191,6 +191,15 @@ func TestAdminListReturnsRawApartmentShape(t *testing.T) {
 
 	if got := string(items[0]["area"]); got != "20.0" {
 		t.Fatalf("area = %s, want 20.0", got)
+	}
+	if got := string(items[0]["isActive"]); got != "false" {
+		t.Fatalf("VACANT isActive = %s, want false", got)
+	}
+	if got := string(items[1]["isActive"]); got != "true" {
+		t.Fatalf("OCCUPIED isActive = %s, want true", got)
+	}
+	if got := string(items[2]["isActive"]); got != "false" {
+		t.Fatalf("nil-status isActive = %s, want false", got)
 	}
 	if got := string(items[0]["billIds"]); got != "[]" {
 		t.Fatalf("billIds = %s, want []", got)
@@ -234,7 +243,7 @@ func TestAdminListServiceErrorReturnsRuntimeText(t *testing.T) {
 	if contentType := recorder.Header().Get("Content-Type"); !strings.HasPrefix(contentType, "text/plain") {
 		t.Fatalf("content type = %q, want text/plain", contentType)
 	}
-	if body := recorder.Body.String(); body != "Runtime Exception occurred: database is down" {
+	if body := recorder.Body.String(); body != "Runtime Exception occurred: internal server error" {
 		t.Fatalf("body = %q", body)
 	}
 }
@@ -293,7 +302,7 @@ func TestAdminAddApartmentDatabaseErrorReturnsRuntimeText(t *testing.T) {
 	if recorder.Code != http.StatusInternalServerError {
 		t.Fatalf("status = %d, want 500", recorder.Code)
 	}
-	if got := recorder.Body.String(); got != "Runtime Exception occurred: duplicate key value violates unique constraint" {
+	if got := recorder.Body.String(); got != "Runtime Exception occurred: internal server error" {
 		t.Fatalf("body = %q", got)
 	}
 }
@@ -484,7 +493,7 @@ func TestAdminUpdateUnknownApartmentReturns500Text(t *testing.T) {
 	if contentType := recorder.Header().Get("Content-Type"); !strings.HasPrefix(contentType, "text/plain") {
 		t.Fatalf("content type = %q, want text/plain", contentType)
 	}
-	if got := recorder.Body.String(); got != "Runtime Exception occurred: apartment not found" {
+	if got := recorder.Body.String(); got != "Runtime Exception occurred: internal server error" {
 		t.Fatalf("body = %q", got)
 	}
 }
@@ -516,7 +525,7 @@ func TestAdminDeleteDatabaseErrorReturns500Text(t *testing.T) {
 	if recorder.Code != http.StatusInternalServerError {
 		t.Fatalf("status = %d, want 500", recorder.Code)
 	}
-	if got := recorder.Body.String(); got != "Runtime Exception occurred: foreign key violation" {
+	if got := recorder.Body.String(); got != "Runtime Exception occurred: internal server error" {
 		t.Fatalf("body = %q", got)
 	}
 }

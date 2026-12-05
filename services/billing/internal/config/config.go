@@ -14,6 +14,7 @@ const (
 	defaultPort              = "8081"
 	defaultCORSAllowedOrigin = "http://localhost:3000"
 	defaultQRBaseURL         = "https://qr.randompay.vn/"
+	defaultReminderHour      = 8
 )
 
 // Config holds runtime configuration loaded from environment variables.
@@ -26,10 +27,24 @@ type Config struct {
 	PropertyBaseURL       string
 	PropertyInternalToken string
 	QRBaseURL             string
+	ReminderEnabled       bool
+	ReminderHour          int
 }
 
 // Load reads configuration from the environment and validates required values.
 func Load() (*Config, error) {
+	reminderHour, err := envInt("BILLING_REMINDER_HOUR", defaultReminderHour)
+	if err != nil {
+		return nil, err
+	}
+	if reminderHour < 0 || reminderHour > 23 {
+		return nil, fmt.Errorf("BILLING_REMINDER_HOUR must be between 0 and 23, got %d", reminderHour)
+	}
+	reminderEnabled, err := envBool("BILLING_REMINDER_ENABLED", true)
+	if err != nil {
+		return nil, err
+	}
+
 	cfg := &Config{
 		Port:                  envOrDefault("PORT", defaultPort),
 		DatabaseURL:           strings.TrimSpace(os.Getenv("DATABASE_URL")),
@@ -39,6 +54,8 @@ func Load() (*Config, error) {
 		PropertyBaseURL:       strings.TrimRight(strings.TrimSpace(os.Getenv("PROPERTY_BASE_URL")), "/"),
 		PropertyInternalToken: strings.TrimSpace(os.Getenv("PROPERTY_INTERNAL_TOKEN")),
 		QRBaseURL:             envOrDefault("BILLING_QR_BASE_URL", defaultQRBaseURL),
+		ReminderEnabled:       reminderEnabled,
+		ReminderHour:          reminderHour,
 	}
 
 	var missing []string
@@ -119,6 +136,30 @@ func envOrDefault(key, fallback string) string {
 		return fallback
 	}
 	return value
+}
+
+func envInt(key string, fallback int) (int, error) {
+	value := strings.TrimSpace(os.Getenv(key))
+	if value == "" {
+		return fallback, nil
+	}
+	parsed, err := strconv.Atoi(value)
+	if err != nil {
+		return 0, fmt.Errorf("%s must be an integer, got %q", key, value)
+	}
+	return parsed, nil
+}
+
+func envBool(key string, fallback bool) (bool, error) {
+	value := strings.TrimSpace(os.Getenv(key))
+	if value == "" {
+		return fallback, nil
+	}
+	parsed, err := strconv.ParseBool(value)
+	if err != nil {
+		return false, fmt.Errorf("%s must be a boolean, got %q", key, value)
+	}
+	return parsed, nil
 }
 
 func splitCSV(value string) []string {

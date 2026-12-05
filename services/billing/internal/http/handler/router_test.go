@@ -27,22 +27,36 @@ const (
 )
 
 type stubRepository struct {
-	listFn             func(context.Context, domain.ResolvedFilter) ([]domain.Bill, error)
-	listAllFn          func(context.Context) ([]domain.Bill, error)
-	getFn              func(context.Context, int64) (*domain.Bill, error)
-	createFn           func(context.Context, domain.CreateBillInput) (*domain.Bill, error)
-	updateFn           func(context.Context, int64, domain.UpdateBillInput) (*domain.Bill, error)
-	deleteFn           func(context.Context, int64) error
-	markPaidFn         func(context.Context, int64) (*domain.Bill, error)
-	confirmFn          func(context.Context, domain.ManualPaymentInput) (*domain.Bill, error)
-	feeUnitFn          func(context.Context) (*domain.FeeUnit, error)
-	firstOccupancyFn   func(context.Context, domain.FirstOccupancyInput) (domain.FirstOccupancyResult, error)
-	listByApartmentFn  func(context.Context, string, []string) ([]domain.Bill, error)
-	listByReferenceFn  func(context.Context, string) ([]domain.Bill, error)
-	lastFilter         domain.ResolvedFilter
-	lastCreateInput    domain.CreateBillInput
-	lastConfirmInput   domain.ManualPaymentInput
-	lastFirstOccupancy domain.FirstOccupancyInput
+	listFn                func(context.Context, domain.ResolvedFilter) ([]domain.Bill, error)
+	listAllFn             func(context.Context) ([]domain.Bill, error)
+	getFn                 func(context.Context, int64) (*domain.Bill, error)
+	createFn              func(context.Context, domain.CreateBillInput) (*domain.Bill, error)
+	updateFn              func(context.Context, int64, domain.UpdateBillInput) (*domain.Bill, error)
+	deleteFn              func(context.Context, int64) error
+	markPaidFn            func(context.Context, int64) (*domain.Bill, error)
+	confirmFn             func(context.Context, domain.ManualPaymentInput) (*domain.Bill, error)
+	feeUnitFn             func(context.Context) (*domain.FeeUnit, error)
+	updateFeeUnitFn       func(context.Context, domain.FeeUnit) (*domain.FeeUnit, error)
+	createBatchFn         func(context.Context, []domain.CreateBillInput) ([]domain.Bill, error)
+	updateStatusFn        func(context.Context, []int64, domain.BillStatus) (int, error)
+	remindDueSoonFn       func(context.Context, time.Time) (int, error)
+	pendingOutboxFn       func(context.Context, int) ([]domain.OutboxEvent, error)
+	ackOutboxFn           func(context.Context, int64) error
+	firstOccupancyFn      func(context.Context, domain.FirstOccupancyInput) (domain.FirstOccupancyResult, error)
+	listByApartmentFn     func(context.Context, string, []string) ([]domain.Bill, error)
+	listByReferenceFn     func(context.Context, string) ([]domain.Bill, error)
+	lastFilter            domain.ResolvedFilter
+	lastCreateInput       domain.CreateBillInput
+	lastConfirmInput      domain.ManualPaymentInput
+	lastFirstOccupancy    domain.FirstOccupancyInput
+	lastFeeUnit           domain.FeeUnit
+	lastBatchInputs       []domain.CreateBillInput
+	lastStatusIDs         []int64
+	lastStatus            domain.BillStatus
+	lastStatusConfirmedBy string
+	lastReminderToday     time.Time
+	lastOutboxLimit       int
+	lastAckID             int64
 }
 
 func (s *stubRepository) List(ctx context.Context, filter domain.ResolvedFilter) ([]domain.Bill, error) {
@@ -73,7 +87,59 @@ func (s *stubRepository) ConfirmPayment(ctx context.Context, input domain.Manual
 	return s.confirmFn(ctx, input)
 }
 func (s *stubRepository) GetFeeUnit(ctx context.Context) (*domain.FeeUnit, error) {
+	if s.feeUnitFn == nil {
+		unit := domain.DefaultFeeUnit()
+		return &unit, nil
+	}
 	return s.feeUnitFn(ctx)
+}
+func (s *stubRepository) UpdateFeeUnit(ctx context.Context, unit domain.FeeUnit) (*domain.FeeUnit, error) {
+	s.lastFeeUnit = unit
+	if s.updateFeeUnitFn == nil {
+		return &unit, nil
+	}
+	return s.updateFeeUnitFn(ctx, unit)
+}
+func (s *stubRepository) CreateBatch(ctx context.Context, inputs []domain.CreateBillInput) ([]domain.Bill, error) {
+	s.lastBatchInputs = inputs
+	if s.createBatchFn == nil {
+		bills := make([]domain.Bill, 0, len(inputs))
+		for range inputs {
+			bills = append(bills, sampleBill())
+		}
+		return bills, nil
+	}
+	return s.createBatchFn(ctx, inputs)
+}
+func (s *stubRepository) UpdateStatusBatch(ctx context.Context, ids []int64, status domain.BillStatus, confirmedBy string) (int, error) {
+	s.lastStatusIDs = ids
+	s.lastStatus = status
+	s.lastStatusConfirmedBy = confirmedBy
+	if s.updateStatusFn == nil {
+		return len(ids), nil
+	}
+	return s.updateStatusFn(ctx, ids, status)
+}
+func (s *stubRepository) RemindDueSoonBills(ctx context.Context, today time.Time) (int, error) {
+	s.lastReminderToday = today
+	if s.remindDueSoonFn == nil {
+		return 0, nil
+	}
+	return s.remindDueSoonFn(ctx, today)
+}
+func (s *stubRepository) PendingOutbox(ctx context.Context, limit int) ([]domain.OutboxEvent, error) {
+	s.lastOutboxLimit = limit
+	if s.pendingOutboxFn == nil {
+		return []domain.OutboxEvent{}, nil
+	}
+	return s.pendingOutboxFn(ctx, limit)
+}
+func (s *stubRepository) AckOutbox(ctx context.Context, id int64) error {
+	s.lastAckID = id
+	if s.ackOutboxFn == nil {
+		return nil
+	}
+	return s.ackOutboxFn(ctx, id)
 }
 func (s *stubRepository) FirstOccupancy(ctx context.Context, input domain.FirstOccupancyInput) (domain.FirstOccupancyResult, error) {
 	s.lastFirstOccupancy = input
@@ -92,10 +158,25 @@ type fakeProperty struct {
 }
 
 func (f *fakeProperty) GetApartmentByNumber(_ context.Context, number string) (*domain.ApartmentSnapshot, error) {
-	if number == "A9999" {
-		return nil, domain.ErrApartmentNotFound
+	for index := range f.apartments {
+		if f.apartments[index].ApartmentNumber == number {
+			return &f.apartments[index], nil
+		}
 	}
-	return &f.apartments[0], nil
+	return nil, domain.ErrApartmentNotFound
+}
+func (f *fakeProperty) GetApartmentByID(_ context.Context, id int64) (*domain.ApartmentSnapshot, error) {
+	for index := range f.apartments {
+		if f.apartments[index].ID == id {
+			return &f.apartments[index], nil
+		}
+	}
+	return nil, domain.ErrApartmentNotFound
+}
+func (f *fakeProperty) ListApartments(context.Context) ([]domain.ApartmentSnapshot, error) {
+	items := make([]domain.ApartmentSnapshot, len(f.apartments))
+	copy(items, f.apartments)
+	return items, nil
 }
 func (f *fakeProperty) ListApartmentsByFloors(_ context.Context, floors []int32) ([]domain.ApartmentSnapshot, error) {
 	f.lastFloors = floors
@@ -187,7 +268,7 @@ func TestBillsListReturnsAmountAsJSONNumber(t *testing.T) {
 		listAllFn: func(context.Context) ([]domain.Bill, error) { return sampleBills(), nil },
 	}
 	router := newRouter(t, repo, &fakeProperty{})
-	recorder := request(t, router, http.MethodGet, "/api/bills/list", signToken(t, testRoleUser), "")
+	recorder := request(t, router, http.MethodGet, "/api/bills/list", signToken(t, testRoleAdmin), "")
 	if recorder.Code != http.StatusOK {
 		t.Fatalf("status = %d, body=%s", recorder.Code, recorder.Body.String())
 	}
@@ -231,7 +312,7 @@ func TestDetailNotFoundIsEmpty404(t *testing.T) {
 		getFn: func(context.Context, int64) (*domain.Bill, error) { return nil, domain.ErrNotFound },
 	}
 	router := newRouter(t, repo, &fakeProperty{})
-	recorder := request(t, router, http.MethodGet, "/api/bills/999", signToken(t, testRoleUser), "")
+	recorder := request(t, router, http.MethodGet, "/api/bills/999", signToken(t, testRoleAdmin), "")
 	if recorder.Code != http.StatusNotFound || recorder.Body.Len() != 0 {
 		t.Fatalf("status=%d body=%q, want 404 empty", recorder.Code, recorder.Body.String())
 	}
@@ -251,9 +332,10 @@ func TestCreateValidationAndSuccess(t *testing.T) {
 		{ID: 1, ApartmentNumber: "A0001", Floor: int32Ptr(1), Area: decimalPtr("20"), Status: stringPtr("RENT")},
 	}})
 	admin := signToken(t, testRoleAdmin)
+	dueDate := futureDueDate()
 
 	invalid := request(t, router, http.MethodPost, "/api/admin/bills", admin,
-		`{"apartmentNumber":"A9999","billType":"OTHER","description":"x","amount":1000,"dueDate":"2026-12-30"}`)
+		strings.ReplaceAll(`{"apartmentNumber":"A9999","billType":"OTHER","description":"x","amount":1000,"dueDate":"__DUE_DATE__"}`, "__DUE_DATE__", dueDate))
 	if invalid.Code != http.StatusBadRequest {
 		t.Fatalf("invalid status = %d, body=%s", invalid.Code, invalid.Body.String())
 	}
@@ -266,7 +348,7 @@ func TestCreateValidationAndSuccess(t *testing.T) {
 	}
 
 	success := request(t, router, http.MethodPost, "/api/admin/bills", admin,
-		`{"apartmentNumber":"A0001","billType":"OTHER","description":"x","amount":5000,"dueDate":"2026-12-30"}`)
+		strings.ReplaceAll(`{"apartmentNumber":"A0001","billType":"OTHER","description":"x","amount":5000,"dueDate":"__DUE_DATE__"}`, "__DUE_DATE__", dueDate))
 	if success.Code != http.StatusOK || success.Body.String() != "Bill added successfully" {
 		t.Fatalf("success=%d body=%q", success.Code, success.Body.String())
 	}
@@ -380,6 +462,55 @@ func TestInternalFirstOccupancyForwardsRequestID(t *testing.T) {
 	if !strings.Contains(recorder.Body.String(), `"created":true`) {
 		t.Fatalf("body = %s", recorder.Body.String())
 	}
+}
+
+func TestBillReadAndDeleteRoutesRequireAdmin(t *testing.T) {
+	repo := &stubRepository{
+		listAllFn: func(context.Context) ([]domain.Bill, error) { return sampleBills(), nil },
+		listFn:    func(context.Context, domain.ResolvedFilter) ([]domain.Bill, error) { return sampleBills(), nil },
+		getFn: func(_ context.Context, id int64) (*domain.Bill, error) {
+			bill := sampleBill()
+			bill.ID = id
+			return &bill, nil
+		},
+		deleteFn: func(context.Context, int64) error { return nil },
+	}
+	router := newRouter(t, repo, &fakeProperty{})
+	user := signToken(t, testRoleUser)
+	admin := signToken(t, testRoleAdmin)
+
+	cases := []struct {
+		name   string
+		method string
+		path   string
+	}{
+		{name: "list", method: http.MethodGet, path: "/api/bills/list"},
+		{name: "filter", method: http.MethodGet, path: "/api/bills/filter"},
+		{name: "detail", method: http.MethodGet, path: "/api/bills/1"},
+		{name: "delete", method: http.MethodDelete, path: "/api/bills/1"},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name+" user forbidden", func(t *testing.T) {
+			recorder := request(t, router, tc.method, tc.path, user, "")
+			if recorder.Code != http.StatusForbidden {
+				t.Fatalf("status = %d, body=%s", recorder.Code, recorder.Body.String())
+			}
+			if !strings.Contains(recorder.Body.String(), `"error":"Forbidden"`) {
+				t.Fatalf("body = %s", recorder.Body.String())
+			}
+		})
+		t.Run(tc.name+" admin allowed", func(t *testing.T) {
+			recorder := request(t, router, tc.method, tc.path, admin, "")
+			if recorder.Code != http.StatusOK {
+				t.Fatalf("status = %d, body=%s", recorder.Code, recorder.Body.String())
+			}
+		})
+	}
+}
+
+func futureDueDate() string {
+	return time.Now().UTC().AddDate(0, 0, 30).Format("2006-01-02")
 }
 
 func int32Ptr(value int32) *int32    { return &value }

@@ -19,6 +19,9 @@ func (r *PostgresRepository) Assign(ctx context.Context, apartmentID, residentID
 	var result domain.AssignResult
 
 	err := r.withTx(ctx, func(tx pgx.Tx) error {
+		if err := lockResident(ctx, tx, residentID); err != nil {
+			return err
+		}
 		currentStatus, err := lockApartment(ctx, tx, apartmentID)
 		if err != nil {
 			return err
@@ -39,9 +42,9 @@ WHERE apartment_id = $1 AND status = 'ACTIVE'`, apartmentID).Scan(&activeCount);
 			return fmt.Errorf("count active occupants: %w", err)
 		}
 
-		tag, err := tx.Exec(ctx, `INSERT INTO apartment_occupancies (apartment_id, resident_id, start_date, status)
-VALUES ($1, $2, CURRENT_DATE, 'ACTIVE')
-ON CONFLICT DO NOTHING`, apartmentID, residentID)
+		tag, err := tx.Exec(ctx, `INSERT INTO apartment_occupancies (apartment_id, resident_id, start_date, status, billing_status)
+VALUES ($1, $2, CURRENT_DATE, 'ACTIVE', $3)
+ON CONFLICT DO NOTHING`, apartmentID, residentID, occupancyBillingStatus(activeCount))
 		if err != nil {
 			return fmt.Errorf("insert occupancy: %w", err)
 		}
@@ -83,6 +86,9 @@ func (r *PostgresRepository) Remove(ctx context.Context, apartmentID, residentID
 	var result domain.RemoveResult
 
 	err := r.withTx(ctx, func(tx pgx.Tx) error {
+		if err := lockResident(ctx, tx, residentID); err != nil {
+			return err
+		}
 		currentStatus, err := lockApartment(ctx, tx, apartmentID)
 		if err != nil {
 			return err
@@ -136,9 +142,13 @@ func (r *PostgresRepository) SyncResidentApartments(ctx context.Context, residen
 		Added:                          make([]string, 0),
 		Removed:                        make([]string, 0),
 		FirstOccupancyApartmentNumbers: make([]string, 0),
+		FirstOccupancy:                 make([]domain.FirstOccupancy, 0),
 	}
 
 	err := r.withTx(ctx, func(tx pgx.Tx) error {
+		if err := lockResident(ctx, tx, residentID); err != nil {
+			return err
+		}
 		exists, err := residentExistsTx(ctx, tx, residentID)
 		if err != nil {
 			return err
@@ -280,9 +290,9 @@ WHERE apartment_id = $1 AND status = 'ACTIVE'`, info.id).Scan(&activeCount); err
 				return fmt.Errorf("count active occupants in sync: %w", err)
 			}
 
-			tag, err := tx.Exec(ctx, `INSERT INTO apartment_occupancies (apartment_id, resident_id, start_date, status)
-VALUES ($1, $2, CURRENT_DATE, 'ACTIVE')
-ON CONFLICT DO NOTHING`, info.id, residentID)
+			tag, err := tx.Exec(ctx, `INSERT INTO apartment_occupancies (apartment_id, resident_id, start_date, status, billing_status)
+VALUES ($1, $2, CURRENT_DATE, 'ACTIVE', $3)
+ON CONFLICT DO NOTHING`, info.id, residentID, occupancyBillingStatus(activeCount))
 			if err != nil {
 				return fmt.Errorf("insert occupancy in sync: %w", err)
 			}
@@ -301,12 +311,93 @@ ON CONFLICT DO NOTHING`, info.id, residentID)
 
 		result.Added = added
 		result.Removed = removed
+		pending, err := listPendingOccupanciesTx(ctx, tx, residentID)
+		if err != nil {
+			return err
+		}
+		result.FirstOccupancy = pending
 		return nil
 	})
 	if err != nil {
 		return domain.SyncResult{}, fmt.Errorf("sync resident apartments: %w", err)
 	}
 	return result, nil
+}
+
+// MarkBillingComplete marks the resident's ACTIVE occupancy in apartmentNumber
+// as billed. Repeating the call is a no-op and still succeeds; a missing ACTIVE
+// occupancy yields ErrOccupancyNotFound.
+func (r *PostgresRepository) MarkBillingComplete(ctx context.Context, residentID int64, apartmentNumber string) error {
+	tag, err := r.pool.Exec(ctx, `UPDATE apartment_occupancies o
+SET billing_status = 'DONE',
+    updated_at = now()
+FROM apartments a
+WHERE a.id = o.apartment_id
+  AND a.apartment_number = $2
+  AND o.resident_id = $1
+  AND o.status = 'ACTIVE'`, residentID, apartmentNumber)
+	if err != nil {
+		return fmt.Errorf("mark occupancy billing complete: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return domain.ErrOccupancyNotFound
+	}
+	return nil
+}
+
+// occupancyBillingStatus derives the billing status for a newly inserted
+// occupancy. Only the first ACTIVE occupancy of an apartment starts PENDING.
+func occupancyBillingStatus(activeCount int) string {
+	if activeCount == 0 {
+		return domain.BillingStatusPending
+	}
+	return domain.BillingStatusDone
+}
+
+// listPendingOccupanciesTx returns every ACTIVE occupancy of the resident with
+// billing_status=PENDING ordered by apartment ID. Reading the durable state
+// (instead of only tracking this transaction's inserts) is what lets a retried
+// sync surface a first occupancy whose billing call failed earlier.
+func listPendingOccupanciesTx(ctx context.Context, tx pgx.Tx, residentID int64) ([]domain.FirstOccupancy, error) {
+	rows, err := tx.Query(ctx, `SELECT a.apartment_number, o.id
+FROM apartment_occupancies o
+JOIN apartments a ON a.id = o.apartment_id
+WHERE o.resident_id = $1
+  AND o.status = 'ACTIVE'
+  AND o.billing_status = 'PENDING'
+ORDER BY a.id`, residentID)
+	if err != nil {
+		return nil, fmt.Errorf("query pending first occupancies: %w", err)
+	}
+	defer rows.Close()
+
+	pending := make([]domain.FirstOccupancy, 0)
+	for rows.Next() {
+		var item domain.FirstOccupancy
+		if err := rows.Scan(&item.ApartmentNumber, &item.OccupancyID); err != nil {
+			return nil, fmt.Errorf("scan pending first occupancy: %w", err)
+		}
+		pending = append(pending, item)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate pending first occupancies: %w", err)
+	}
+	return pending, nil
+}
+
+// lockResident serializes occupancy mutations for one resident across Assign,
+// Remove and SyncResidentApartments. It uses a transaction-scoped PostgreSQL
+// advisory lock with a stable text-derived bigint key. Taking this lock before
+// any current-set read or apartment row lock prevents concurrent full-set
+// syncs from applying stale snapshots (lost updates).
+func lockResident(ctx context.Context, tx pgx.Tx, residentID int64) error {
+	if _, err := tx.Exec(ctx,
+		`SELECT pg_advisory_xact_lock(hashtextextended('occupancy-resident:' || ($1::bigint)::text, 0))`,
+		residentID,
+	); err != nil {
+		return fmt.Errorf("lock resident occupancy: %w", err)
+	}
+	return nil
 }
 
 // lockApartment locks one apartment row and returns its current status.

@@ -16,6 +16,7 @@ security:
 tags:
   - name: Internal Bills
   - name: Internal Fee Units
+  - name: Internal Outbox
 paths:
   /internal/v1/bills/first-occupancy:
     post:
@@ -23,14 +24,16 @@ paths:
       operationId: createFirstOccupancyBills
       summary: Tạo bill khi resident đầu tiên vào căn hộ
       description: |
-        Idempotent theo `requestId`. Billing gọi Property để lấy snapshot
-        apartment, đọc fee unit và tạo 2–3 bill `FIXED_COST`:
+        Idempotent theo `(requestId, first-occupancy)`. Billing gọi Property để
+        lấy snapshot apartment, đọc fee unit và tạo 2–3 bill `FIXED_COST`:
 
         - bill thuê nếu apartment status `RENT`;
         - bill dịch vụ;
         - bill quản lý.
 
         Gọi lại cùng `requestId` trả `created=false` và cùng danh sách bill.
+        `requestId` tối đa 128 ký tự; reuse cho request type khác trả 409.
+        Response idempotency hỏng trả 500 thay vì tạo bill trùng.
       requestBody:
         required: true
         content:
@@ -53,6 +56,8 @@ paths:
           $ref: '#/components/responses/InternalUnauthorized'
         '404':
           $ref: '#/components/responses/InternalNotFound'
+        '409':
+          $ref: '#/components/responses/InternalConflict'
         '503':
           $ref: '#/components/responses/InternalUnavailable'
   /internal/v1/bills:
@@ -136,9 +141,12 @@ paths:
       operationId: recordManualPayment
       summary: Ghi nhận thanh toán thủ công
       description: |
-        Idempotent theo `requestId`. Lần đầu tạo payment `MANUAL/SUCCEEDED`,
-        set bill PAID + `lastCheckTime`, phát outbox `bill.paid`. Lặp lại cùng
-        requestId trả lại bill cũ.
+        Idempotent theo `(requestId, manual-payment, billId)`. Lần đầu tạo
+        payment `MANUAL/SUCCEEDED`, set bill PAID + `lastCheckTime`, phát outbox
+        `bill.paid`. Lặp lại cùng requestId cho cùng bill trả lại bill cũ;
+        reuse requestId cho bill khác trả 409; reuse requestId cho request type
+        khác trả 409. Unique partial index chặn successful manual payment thứ
+        hai. `requestId` tối đa 128 ký tự.
       requestBody:
         required: true
         content:
@@ -162,13 +170,21 @@ paths:
         '404':
           $ref: '#/components/responses/InternalNotFound'
         '409':
-          description: Bill đã PAID với requestId mới
+          description: Bill đã PAID, requestId thuộc bill khác, hoặc request type khác
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/InternalError'
-              example:
-                error: already paid
+              examples:
+                alreadyPaid:
+                  value:
+                    error: already paid
+                crossBill:
+                  value:
+                    error: requestId already used for another bill
+                crossType:
+                  value:
+                    error: requestId already used by another request type
   /internal/v1/fee-units:
     get:
       tags: [Internal Fee Units]
@@ -183,6 +199,56 @@ paths:
                 $ref: '#/components/schemas/FeeUnit'
         '401':
           $ref: '#/components/responses/InternalUnauthorized'
+  /internal/v1/outbox:
+    get:
+      tags: [Internal Outbox]
+      operationId: listPendingOutboxEvents
+      summary: Event chưa publish
+      description: |
+        Trả event `published_at IS NULL` order by `id`. Consumer xử lý xong
+        (hoặc skip vĩnh viễn) mới gọi ack.
+      parameters:
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 500
+            default: 50
+      responses:
+        '200':
+          description: Danh sách event
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/OutboxEvent'
+        '400':
+          $ref: '#/components/responses/InternalBadRequest'
+        '401':
+          $ref: '#/components/responses/InternalUnauthorized'
+  /internal/v1/outbox/{id}/ack:
+    parameters:
+      - $ref: '#/components/parameters/OutboxId'
+    post:
+      tags: [Internal Outbox]
+      operationId: ackOutboxEvent
+      summary: Đánh dấu event đã publish
+      description: |
+        Set `published_at = now()` nếu chưa có; gọi lại cùng event là no-op và
+        vẫn trả 200.
+      responses:
+        '200':
+          description: Event đã được ack
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AckResponse'
+        '401':
+          $ref: '#/components/responses/InternalUnauthorized'
+        '404':
+          $ref: '#/components/responses/InternalNotFound'
 components:
   securitySchemes:
     internalToken:
@@ -191,6 +257,14 @@ components:
       name: X-Internal-Token
   parameters:
     BillId:
+      name: id
+      in: path
+      required: true
+      schema:
+        type: integer
+        format: int64
+        minimum: 1
+    OutboxId:
       name: id
       in: path
       required: true
@@ -231,6 +305,14 @@ components:
             $ref: '#/components/schemas/InternalError'
           example:
             error: property service unavailable
+    InternalConflict:
+      description: requestId/request type/bill không khớp idempotency record
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/InternalError'
+          example:
+            error: requestId already used by another request type
   schemas:
     InternalError:
       type: object
@@ -352,3 +434,32 @@ components:
           nullable: true
         paid:
           type: boolean
+    OutboxEvent:
+      type: object
+      required: [id, aggregateType, aggregateId, type, payload, createdAt]
+      properties:
+        id:
+          type: integer
+          format: int64
+        aggregateType:
+          type: string
+          example: bill
+        aggregateId:
+          type: integer
+          format: int64
+        type:
+          type: string
+          example: bill.created
+        payload:
+          type: object
+          additionalProperties: true
+        createdAt:
+          type: string
+          example: '2026-12-05T08:00:00'
+    AckResponse:
+      type: object
+      required: [acknowledged]
+      properties:
+        acknowledged:
+          type: boolean
+          example: true

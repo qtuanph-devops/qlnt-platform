@@ -139,5 +139,7 @@ type ApartmentSnapshot struct {
 // PropertyClient is the billing-side port for the property internal API.
 type PropertyClient interface {
 	GetApartmentByNumber(ctx context.Context, number string) (*ApartmentSnapshot, error)
+	GetApartmentByID(ctx context.Context, id int64) (*ApartmentSnapshot, error)
+	ListApartments(ctx context.Context) ([]ApartmentSnapshot, error)
 	ListApartmentsByFloors(ctx context.Context, floors []int32) ([]ApartmentSnapshot, error)
 }

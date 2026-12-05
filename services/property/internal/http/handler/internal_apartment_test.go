@@ -24,10 +24,12 @@ import (
 // repository that applies the same idempotency and status transition rules as
 // the PostgreSQL implementation. It lets handler tests exercise real flows.
 type fakeOccupancyRepository struct {
-	apartments map[int64]*domain.Apartment
-	byNumber   map[string]int64
-	residents  map[int64]*domain.Projection
-	active     map[int64]map[int64]bool
+	apartments    map[int64]*domain.Apartment
+	byNumber      map[string]int64
+	residents     map[int64]*domain.Projection
+	active        map[int64]map[int64]bool
+	billingStatus map[int64]map[int64]string
+	occupancyIDs  map[int64]map[int64]int64
 
 	getApartmentErr           error
 	listOccupantsErr          error
@@ -37,6 +39,9 @@ type fakeOccupancyRepository struct {
 	syncErr                   error
 	upsertProjectionErr       error
 	deleteProjectionErr       error
+	markBillingCompleteErr    error
+
+	nextOccupancyID int64
 
 	assignCalls                int
 	removeCalls                int
@@ -46,20 +51,25 @@ type fakeOccupancyRepository struct {
 	listResidentApartmentCalls int
 	listOccupantCalls          int
 	getApartmentCalls          int
+	markBillingCompleteCalls   int
 
-	lastAssignResidentID int64
-	lastAssignRequestID  string
-	lastSyncNumbers      []string
-	lastProjection       *domain.Projection
-	lastDeletedResident  int64
+	lastAssignResidentID           int64
+	lastAssignRequestID            string
+	lastSyncNumbers                []string
+	lastProjection                 *domain.Projection
+	lastDeletedResident            int64
+	lastMarkBillingResidentID      int64
+	lastMarkBillingApartmentNumber string
 }
 
 func newFakeOccupancyRepository() *fakeOccupancyRepository {
 	return &fakeOccupancyRepository{
-		apartments: make(map[int64]*domain.Apartment),
-		byNumber:   make(map[string]int64),
-		residents:  make(map[int64]*domain.Projection),
-		active:     make(map[int64]map[int64]bool),
+		apartments:    make(map[int64]*domain.Apartment),
+		byNumber:      make(map[string]int64),
+		residents:     make(map[int64]*domain.Projection),
+		active:        make(map[int64]map[int64]bool),
+		billingStatus: make(map[int64]map[int64]string),
+		occupancyIDs:  make(map[int64]map[int64]int64),
 	}
 }
 
@@ -81,10 +91,23 @@ func (f *fakeOccupancyRepository) addResident(id int64, fullName string) {
 }
 
 func (f *fakeOccupancyRepository) setActive(apartmentID, residentID int64) {
+	f.setActiveWithBilling(apartmentID, residentID, domain.BillingStatusDone)
+}
+
+func (f *fakeOccupancyRepository) setActiveWithBilling(apartmentID, residentID int64, billingStatus string) {
 	if f.active[apartmentID] == nil {
 		f.active[apartmentID] = make(map[int64]bool)
 	}
+	if f.billingStatus[apartmentID] == nil {
+		f.billingStatus[apartmentID] = make(map[int64]string)
+	}
+	if f.occupancyIDs[apartmentID] == nil {
+		f.occupancyIDs[apartmentID] = make(map[int64]int64)
+	}
+	f.nextOccupancyID++
 	f.active[apartmentID][residentID] = true
+	f.billingStatus[apartmentID][residentID] = billingStatus
+	f.occupancyIDs[apartmentID][residentID] = f.nextOccupancyID
 }
 
 func (f *fakeOccupancyRepository) GetApartment(_ context.Context, id int64) (*domain.Apartment, error) {
@@ -97,6 +120,15 @@ func (f *fakeOccupancyRepository) GetApartment(_ context.Context, id int64) (*do
 		return nil, domain.ErrApartmentNotFound
 	}
 	return apartment, nil
+}
+
+func (f *fakeOccupancyRepository) ListApartments(_ context.Context) ([]domain.Apartment, error) {
+	apartments := make([]domain.Apartment, 0, len(f.apartments))
+	for _, apartment := range f.apartments {
+		apartments = append(apartments, *apartment)
+	}
+	sort.Slice(apartments, func(i, j int) bool { return apartments[i].ID < apartments[j].ID })
+	return apartments, nil
 }
 
 func (f *fakeOccupancyRepository) GetApartmentByNumber(_ context.Context, number string) (*domain.Apartment, error) {
@@ -188,7 +220,11 @@ func (f *fakeOccupancyRepository) Assign(_ context.Context, apartmentID, residen
 	}
 
 	firstOccupancy := len(f.active[apartmentID]) == 0
-	f.active[apartmentID][residentID] = true
+	billingStatus := domain.BillingStatusDone
+	if firstOccupancy {
+		billingStatus = domain.BillingStatusPending
+	}
+	f.setActiveWithBilling(apartmentID, residentID, billingStatus)
 	if firstOccupancy && apartment.Status != nil && *apartment.Status == domain.StatusVacant {
 		rent := domain.StatusRent
 		apartment.Status = &rent
@@ -214,6 +250,8 @@ func (f *fakeOccupancyRepository) Remove(_ context.Context, apartmentID, residen
 	}
 
 	delete(f.active[apartmentID], residentID)
+	delete(f.billingStatus[apartmentID], residentID)
+	delete(f.occupancyIDs[apartmentID], residentID)
 	becameVacant := false
 	if len(f.active[apartmentID]) == 0 && apartment.Status != nil && *apartment.Status == domain.StatusRent {
 		vacant := domain.StatusVacant
@@ -299,6 +337,8 @@ func (f *fakeOccupancyRepository) SyncResidentApartments(_ context.Context, resi
 	for _, number := range removed {
 		apartmentID := f.byNumber[number]
 		delete(f.active[apartmentID], residentID)
+		delete(f.billingStatus[apartmentID], residentID)
+		delete(f.occupancyIDs[apartmentID], residentID)
 		apartment := f.apartments[apartmentID]
 		if len(f.active[apartmentID]) == 0 && apartment.Status != nil && *apartment.Status == domain.StatusRent {
 			vacant := domain.StatusVacant
@@ -313,21 +353,44 @@ func (f *fakeOccupancyRepository) SyncResidentApartments(_ context.Context, resi
 			f.active[apartmentID] = make(map[int64]bool)
 		}
 		wasEmpty := len(f.active[apartmentID]) == 0
-		f.active[apartmentID][residentID] = true
-		apartment := f.apartments[apartmentID]
+		billingStatus := domain.BillingStatusDone
 		if wasEmpty {
+			billingStatus = domain.BillingStatusPending
 			firstOccupancy = append(firstOccupancy, number)
-			if apartment.Status != nil && *apartment.Status == domain.StatusVacant {
-				rent := domain.StatusRent
-				apartment.Status = &rent
-			}
 		}
+		f.setActiveWithBilling(apartmentID, residentID, billingStatus)
+		apartment := f.apartments[apartmentID]
+		if wasEmpty && apartment.Status != nil && *apartment.Status == domain.StatusVacant {
+			rent := domain.StatusRent
+			apartment.Status = &rent
+		}
+	}
+
+	apartmentIDs := make([]int64, 0, len(f.apartments))
+	for apartmentID := range f.apartments {
+		apartmentIDs = append(apartmentIDs, apartmentID)
+	}
+	sort.Slice(apartmentIDs, func(i, j int) bool { return apartmentIDs[i] < apartmentIDs[j] })
+
+	pending := make([]domain.FirstOccupancy, 0)
+	for _, apartmentID := range apartmentIDs {
+		if !f.active[apartmentID][residentID] {
+			continue
+		}
+		if f.billingStatus[apartmentID][residentID] != domain.BillingStatusPending {
+			continue
+		}
+		pending = append(pending, domain.FirstOccupancy{
+			ApartmentNumber: f.apartments[apartmentID].ApartmentNumber,
+			OccupancyID:     f.occupancyIDs[apartmentID][residentID],
+		})
 	}
 
 	return domain.SyncResult{
 		Added:                          added,
 		Removed:                        removed,
 		FirstOccupancyApartmentNumbers: firstOccupancy,
+		FirstOccupancy:                 pending,
 	}, nil
 }
 
@@ -352,6 +415,30 @@ func (f *fakeOccupancyRepository) DeleteProjection(_ context.Context, residentID
 	return nil
 }
 
+func (f *fakeOccupancyRepository) MarkBillingComplete(_ context.Context, residentID int64, apartmentNumber string) error {
+	f.markBillingCompleteCalls++
+	f.lastMarkBillingResidentID = residentID
+	f.lastMarkBillingApartmentNumber = apartmentNumber
+	if f.markBillingCompleteErr != nil {
+		return f.markBillingCompleteErr
+	}
+
+	apartmentID, ok := f.byNumber[apartmentNumber]
+	if !ok || !f.active[apartmentID][residentID] {
+		return domain.ErrOccupancyNotFound
+	}
+	f.billingStatus[apartmentID][residentID] = domain.BillingStatusDone
+	return nil
+}
+
+func (f *fakeOccupancyRepository) billingStatusOf(apartmentID, residentID int64) string {
+	return f.billingStatus[apartmentID][residentID]
+}
+
+func (f *fakeOccupancyRepository) occupancyIDOf(apartmentID, residentID int64) int64 {
+	return f.occupancyIDs[apartmentID][residentID]
+}
+
 func newInternalTestRouter(t *testing.T, repository *fakeOccupancyRepository) *gin.Engine {
 	t.Helper()
 	gin.SetMode(gin.TestMode)
@@ -363,6 +450,21 @@ func newInternalTestRouter(t *testing.T, repository *fakeOccupancyRepository) *g
 	router := gin.New()
 	internal := router.Group("/internal/v1")
 	httpapi.RegisterInternalRoutes(internal, apartmentHandler, residentHandler)
+	return router
+}
+
+func newInternalTokenTestRouter(t *testing.T, repository *fakeOccupancyRepository, token string) *gin.Engine {
+	t.Helper()
+	gin.SetMode(gin.TestMode)
+
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	router := gin.New()
+	internal := router.Group("/internal/v1")
+	internal.Use(middleware.InternalToken(token))
+	httpapi.RegisterInternalRoutes(internal,
+		handler.NewInternalApartmentHandler(domain.NewService(repository), logger),
+		handler.NewInternalResidentHandler(domain.NewService(repository), logger),
+	)
 	return router
 }
 
@@ -431,6 +533,57 @@ func TestInternalGetApartmentAndByNumber(t *testing.T) {
 	missing := performInternalRequest(t, router, http.MethodGet, "/internal/v1/apartments/99", "")
 	if missing.Code != http.StatusNotFound {
 		t.Fatalf("missing status = %d, want 404", missing.Code)
+	}
+}
+
+func TestInternalListApartments(t *testing.T) {
+	repository := newFakeOccupancyRepository()
+	third := repository.addApartment(3, "A0003", "OCCUPIED")
+	third.Area = occupancyFloatPtr(45)
+	third.Floor = occupancyInt32Ptr(2)
+	repository.addApartment(1, "A0001", "VACANT")
+	repository.addApartment(2, "A0002", "RENT")
+
+	router := newInternalTestRouter(t, repository)
+	recorder := performInternalRequest(t, router, http.MethodGet, "/internal/v1/apartments", "")
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200; body=%s", recorder.Code, recorder.Body.String())
+	}
+
+	var items []handler.InternalApartment
+	if err := json.Unmarshal(recorder.Body.Bytes(), &items); err != nil {
+		t.Fatalf("decode list-all response: %v", err)
+	}
+	if len(items) != 3 {
+		t.Fatalf("len = %d, want 3", len(items))
+	}
+	for index, want := range []int64{1, 2, 3} {
+		if items[index].ID != want {
+			t.Fatalf("items[%d].id = %d, want %d", index, items[index].ID, want)
+		}
+	}
+	if items[2].Area == nil || float64(*items[2].Area) != 45 {
+		t.Fatalf("A0003 area = %v, want 45", items[2].Area)
+	}
+
+	emptyRouter := newInternalTestRouter(t, newFakeOccupancyRepository())
+	empty := performInternalRequest(t, emptyRouter, http.MethodGet, "/internal/v1/apartments", "")
+	if empty.Code != http.StatusOK || strings.TrimSpace(empty.Body.String()) != "[]" {
+		t.Fatalf("empty = %d %s, want 200 []", empty.Code, empty.Body.String())
+	}
+
+	tokenRouter := newInternalTokenTestRouter(t, repository, "secret")
+	unauthorized := performInternalRequest(t, tokenRouter, http.MethodGet, "/internal/v1/apartments", "")
+	if unauthorized.Code != http.StatusUnauthorized {
+		t.Fatalf("missing token status = %d, want 401", unauthorized.Code)
+	}
+
+	request := httptest.NewRequest(http.MethodGet, "/internal/v1/apartments", nil)
+	request.Header.Set(middleware.HeaderInternalToken, "secret")
+	authorized := httptest.NewRecorder()
+	tokenRouter.ServeHTTP(authorized, request)
+	if authorized.Code != http.StatusOK {
+		t.Fatalf("authorized status = %d, want 200; body=%s", authorized.Code, authorized.Body.String())
 	}
 }
 

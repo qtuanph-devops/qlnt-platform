@@ -23,6 +23,8 @@ type Dependencies struct {
 	JWTKey     []byte
 	Property   domain.PropertyClient
 	Repository domain.Repository
+	// Service is optional; when nil the router builds one from Repository.
+	Service *domain.Service
 }
 
 // NewRouter builds the Gin engine with platform middleware and route groups.
@@ -57,20 +59,36 @@ func NewRouter(deps Dependencies) *gin.Engine {
 	if repository == nil {
 		repository = postgres.New(deps.DB, logger, deps.Config.QRBaseURL)
 	}
-	service := domain.NewService(repository, deps.Property, deps.Config.QRBaseURL)
+	service := deps.Service
+	if service == nil {
+		service = domain.NewService(repository, deps.Property, deps.Config.QRBaseURL)
+	}
 	billHandler := handler.NewBillHandler(service, logger)
 	adminHandler := handler.NewAdminBillHandler(service, logger)
 	internalHandler := handler.NewInternalBillHandler(service, logger)
+	feeUnitHandler := handler.NewFeeUnitHandler(service, logger)
+	batchHandler := handler.NewBatchBillHandler(service, logger)
+	utilityHandler := handler.NewUtilityBillHandler(service, logger)
+	exportHandler := handler.NewExportHandler(service, logger)
+	outboxHandler := handler.NewOutboxHandler(service, logger)
 
 	api := router.Group("/api")
 	api.Use(middleware.Auth(deps.JWTKey))
 	{
 		bills := api.Group("/bills")
-		bills.GET("/list", billHandler.List)
-		bills.GET("/filter", billHandler.Filter)
-		bills.GET("/:id", billHandler.Get)
+		bills.GET("/list", middleware.RequireRole("ROLE_ADMIN"), billHandler.List)
+		bills.GET("/filter", middleware.RequireRole("ROLE_ADMIN"), billHandler.Filter)
+		bills.GET("/:id", middleware.RequireRole("ROLE_ADMIN"), billHandler.Get)
 		bills.POST("/:id/mark-paid", middleware.RequireRole("ROLE_ADMIN"), billHandler.MarkPaid)
-		bills.DELETE("/:id", billHandler.Delete)
+		bills.DELETE("/:id", middleware.RequireRole("ROLE_ADMIN"), billHandler.Delete)
+		bills.POST("/batch", middleware.RequireRole("ROLE_ADMIN"), batchHandler.Create)
+		bills.POST("/batch-update-status", middleware.RequireRole("ROLE_ADMIN"), batchHandler.UpdateStatus)
+
+		api.GET("/fee-units", middleware.RequireRole("ROLE_ADMIN"), feeUnitHandler.List)
+		api.PUT("/fee-units", middleware.RequireRole("ROLE_ADMIN"), feeUnitHandler.Update)
+
+		api.GET("/utility-bills", middleware.RequireRole("ROLE_ADMIN"), utilityHandler.Overview)
+		api.POST("/utility-bills/generate", middleware.RequireRole("ROLE_ADMIN"), utilityHandler.Generate)
 	}
 
 	admin := router.Group("/api/admin")
@@ -83,6 +101,7 @@ func NewRouter(deps Dependencies) *gin.Engine {
 		bills.PUT("/edit/:id", adminHandler.Edit)
 		bills.DELETE("/:id", adminHandler.Delete)
 		bills.POST("/:id/confirm-payment", adminHandler.ConfirmPayment)
+		admin.GET("/export/bills", exportHandler.Bills)
 	}
 
 	internal := router.Group("/internal/v1")
@@ -95,6 +114,8 @@ func NewRouter(deps Dependencies) *gin.Engine {
 		bills.GET("/:id", internalHandler.Get)
 		bills.POST("/:id/payments/manual", internalHandler.ManualPayment)
 		internal.GET("/fee-units", internalHandler.FeeUnit)
+		internal.GET("/outbox", outboxHandler.List)
+		internal.POST("/outbox/:id/ack", outboxHandler.Ack)
 	}
 
 	router.NoRoute(func(c *gin.Context) {

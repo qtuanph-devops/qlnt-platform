@@ -3,7 +3,6 @@ package postgres
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"time"
 
@@ -93,7 +92,7 @@ func (r *Repository) FirstOccupancy(ctx context.Context, input domain.FirstOccup
 			billIDs = append(billIDs, created.ID)
 		}
 
-		if err := saveRequestTx(ctx, tx, input.RequestID, "first-occupancy", map[string]any{
+		if err := saveRequestTx(ctx, tx, input.RequestID, requestTypeFirstOccupancy, nil, map[string]any{
 			"billIds": billIDs,
 		}); err != nil {
 			return err
@@ -113,26 +112,23 @@ func (r *Repository) FirstOccupancy(ctx context.Context, input domain.FirstOccup
 }
 
 func findFirstOccupancyBillsTx(ctx context.Context, tx pgx.Tx, requestID string) ([]domain.Bill, error) {
-	var raw []byte
-	err := tx.QueryRow(ctx, `SELECT response FROM billing_requests WHERE request_id = $1`, requestID).Scan(&raw)
-	if err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return nil, nil
-		}
-		return nil, fmt.Errorf("check first-occupancy request: %w", err)
+	row, err := loadBillingRequestForTypeTx(ctx, tx, requestID, requestTypeFirstOccupancy)
+	if err != nil || row == nil {
+		return nil, err
 	}
-	if len(raw) == 0 {
-		return nil, nil
-	}
+
 	var response struct {
 		BillIDs []int64 `json:"billIds"`
 	}
-	if err := json.Unmarshal(raw, &response); err != nil {
-		return nil, nil
+	if err := json.Unmarshal(row.Response, &response); err != nil {
+		return nil, fmt.Errorf("%w: decode first-occupancy response for %q: %v",
+			domain.ErrCorruptBillingRequest, requestID, err)
 	}
 	if len(response.BillIDs) == 0 {
-		return nil, nil
+		return nil, fmt.Errorf("%w: first-occupancy response for %q has no billIds",
+			domain.ErrCorruptBillingRequest, requestID)
 	}
+
 	bills := make([]domain.Bill, 0, len(response.BillIDs))
 	for _, id := range response.BillIDs {
 		bill, err := getBillTx(ctx, tx, id)

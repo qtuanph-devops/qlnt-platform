@@ -61,6 +61,16 @@ func (r *PostgresRepository) GetApartmentByNumber(ctx context.Context, number st
 	return apartment, nil
 }
 
+// ListApartments returns every apartment snapshot ordered by apartment ID.
+func (r *PostgresRepository) ListApartments(ctx context.Context) ([]domain.Apartment, error) {
+	rows, err := r.pool.Query(ctx, apartmentSelectColumns+"\nFROM apartments a\nORDER BY a.id")
+	if err != nil {
+		return nil, fmt.Errorf("query apartments: %w", err)
+	}
+	defer rows.Close()
+	return scanApartments(rows)
+}
+
 // ListApartmentsByFloors returns apartment snapshots on the given floors
 // ordered by apartment ID.
 func (r *PostgresRepository) ListApartmentsByFloors(ctx context.Context, floors []int32) ([]domain.Apartment, error) {
@@ -76,7 +86,10 @@ ORDER BY a.id`, floors)
 		return nil, fmt.Errorf("query apartments by floors: %w", err)
 	}
 	defer rows.Close()
+	return scanApartments(rows)
+}
 
+func scanApartments(rows pgx.Rows) ([]domain.Apartment, error) {
 	apartments := make([]domain.Apartment, 0)
 	for rows.Next() {
 		var apartment domain.Apartment
@@ -89,12 +102,12 @@ ORDER BY a.id`, floors)
 			&apartment.Status,
 			&apartment.Type,
 		); err != nil {
-			return nil, fmt.Errorf("scan apartment by floor: %w", err)
+			return nil, fmt.Errorf("scan apartment: %w", err)
 		}
 		apartments = append(apartments, apartment)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("iterate apartments by floors: %w", err)
+		return nil, fmt.Errorf("iterate apartments: %w", err)
 	}
 	return apartments, nil
 }

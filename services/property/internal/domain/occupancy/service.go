@@ -1,6 +1,10 @@
 package occupancy
 
-import "context"
+import (
+	"context"
+	"fmt"
+	"strings"
+)
 
 // Service applies occupancy business rules on top of a Repository.
 type Service struct {
@@ -41,6 +45,17 @@ func (s *Service) GetApartmentByNumber(ctx context.Context, number string) (*Apa
 		return nil, ErrApartmentNotFound
 	}
 	return repository.GetApartmentByNumber(ctx, number)
+}
+
+// ListApartments returns every apartment ordered by apartment ID. It is used
+// by internal read models that need the full portfolio, such as utility bill
+// preparation.
+func (s *Service) ListApartments(ctx context.Context) ([]Apartment, error) {
+	repository, err := s.repositoryOrError()
+	if err != nil {
+		return nil, err
+	}
+	return repository.ListApartments(ctx)
 }
 
 // ListApartmentsByFloors returns apartments on the given floors ordered by
@@ -96,6 +111,9 @@ func (s *Service) Remove(ctx context.Context, apartmentID, residentID int64) (Re
 	if apartmentID <= 0 {
 		return RemoveResult{}, ErrApartmentNotFound
 	}
+	if residentID <= 0 {
+		return RemoveResult{}, ErrInvalidResidentID
+	}
 	return repository.Remove(ctx, apartmentID, residentID)
 }
 
@@ -126,6 +144,23 @@ func (s *Service) SyncResidentApartments(ctx context.Context, residentID int64, 
 	return repository.SyncResidentApartments(ctx, residentID, apartmentNumbers)
 }
 
+// MarkBillingComplete acknowledges that billing created the initial bills for
+// the resident's first occupancy in apartmentNumber. It is idempotent and
+// returns ErrOccupancyNotFound when no ACTIVE occupancy exists.
+func (s *Service) MarkBillingComplete(ctx context.Context, residentID int64, apartmentNumber string) error {
+	repository, err := s.repositoryOrError()
+	if err != nil {
+		return err
+	}
+	if residentID <= 0 {
+		return ErrResidentNotFound
+	}
+	if strings.TrimSpace(apartmentNumber) == "" {
+		return ErrApartmentNotFound
+	}
+	return repository.MarkBillingComplete(ctx, residentID, apartmentNumber)
+}
+
 // UpsertProjection upserts the resident read model. The projection residentId
 // must match the path ID; it never touches occupancies.
 func (s *Service) UpsertProjection(ctx context.Context, residentID int64, projection Projection) error {
@@ -138,6 +173,9 @@ func (s *Service) UpsertProjection(ctx context.Context, residentID int64, projec
 	}
 	if projection.ResidentID != residentID {
 		return ErrResidentIDMismatch
+	}
+	if strings.TrimSpace(projection.FullName) == "" {
+		return fmt.Errorf("%w: fullName is required", ErrInvalidProjection)
 	}
 	return repository.UpsertProjection(ctx, projection)
 }

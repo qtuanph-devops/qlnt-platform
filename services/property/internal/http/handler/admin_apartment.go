@@ -48,6 +48,9 @@ type AdminApartment struct {
 	Floor           *int32     `json:"floor"`
 	Area            *JSONFloat `json:"area"`
 	Status          *string    `json:"status"`
+	// IsActive is a frontend compatibility extension used by the batch bill
+	// form. It is derived from status and is not a stored column.
+	IsActive bool `json:"isActive"`
 	// BillIDs is always an empty array: bills belong to billing and property
 	// v1 does not read them (D2).
 	BillIDs     []int64 `json:"billIds"`
@@ -233,7 +236,8 @@ func (h *AdminApartmentHandler) writeRuntimeError(c *gin.Context, err error) {
 		"path", c.FullPath(),
 		"error", err,
 	)
-	c.String(http.StatusInternalServerError, "Runtime Exception occurred: %s", err.Error())
+	// Keep the core text prefix but do not leak SQL/driver details to clients.
+	c.String(http.StatusInternalServerError, "Runtime Exception occurred: internal server error")
 }
 
 func (h *AdminApartmentHandler) parsePathID(c *gin.Context, parameter string) (int64, bool) {
@@ -277,6 +281,7 @@ func toAdminApartment(item domain.Apartment) AdminApartment {
 	if item.Status != nil {
 		status := *item.Status
 		dto.Status = &status
+		dto.IsActive = status != "VACANT"
 	}
 	if item.Type != nil {
 		apartmentType := *item.Type

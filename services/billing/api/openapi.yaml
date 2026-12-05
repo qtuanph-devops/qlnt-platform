@@ -9,8 +9,16 @@ info:
     Các deviation có chủ đích:
 
     - Không token -> 401 JSON thay vì 403 body rỗng của core.
+    - `GET /api/bills/list`, `GET /api/bills/filter`, `GET /api/bills/{id}` và
+      `DELETE /api/bills/{id}` yêu cầu `ROLE_ADMIN`, trong khi Java core chỉ
+      yêu cầu authenticated. Đây là deviation có chủ đích để chặn IDOR/leo
+      thang quyền của `ROLE_USER`; user flow dùng BFF
+      `/api/user/apartment-detail`.
     - `mark-paid` yêu cầu `ROLE_ADMIN`; bill missing -> 404 JSON.
     - Validation admin trả Spring default error body.
+    - Payment ledger integrity: xóa bill có payment, sửa bill PAID/payment,
+      revert PAID có payment, và requestId reuse trả 409 `{error}`.
+    - `floors` chấp nhận comma, `|`, `;`; batch/utility duplicate trả 400.
 servers:
   - url: http://localhost:8081
 security:
@@ -18,12 +26,18 @@ security:
 tags:
   - name: Bills
   - name: Admin Bills
+  - name: Batch Bills
+  - name: Fee Units
+  - name: Utility Bills
 paths:
   /api/bills/list:
     get:
       tags: [Bills]
       operationId: listBills
       summary: Danh sách bill dạng DTO rút gọn
+      description: |
+        Yêu cầu ROLE_ADMIN. Java core chỉ yêu cầu authenticated; đây là
+        deviation có chủ đích để chặn IDOR/leo thang quyền của ROLE_USER.
       responses:
         '200':
           description: Danh sách bill
@@ -35,11 +49,16 @@ paths:
                   $ref: '#/components/schemas/BillList'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
   /api/bills/filter:
     get:
       tags: [Bills]
       operationId: filterBills
       summary: Lọc bill
+      description: |
+        Yêu cầu ROLE_ADMIN. Java core chỉ yêu cầu authenticated; đây là
+        deviation có chủ đích để chặn IDOR/leo thang quyền của ROLE_USER.
       parameters:
         - name: apartmentNumber
           in: query
@@ -69,7 +88,7 @@ paths:
           schema: { type: string }
         - name: floors
           in: query
-          description: 'Các floor cách nhau bằng dấu phẩy, ví dụ 1,2.'
+          description: 'Các floor cách nhau bằng dấu phẩy, | hoặc ; — ví dụ 1,2 hoặc 1|2.'
           schema: { type: string }
         - name: filterLogic
           in: query
@@ -90,6 +109,8 @@ paths:
           $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
   /api/bills/{id}:
     parameters:
       - $ref: '#/components/parameters/BillId'
@@ -97,6 +118,9 @@ paths:
       tags: [Bills]
       operationId: getBill
       summary: Chi tiết bill
+      description: |
+        Yêu cầu ROLE_ADMIN. Java core chỉ yêu cầu authenticated; đây là
+        deviation có chủ đích để chặn IDOR/leo thang quyền của ROLE_USER.
       responses:
         '200':
           description: Bill đầy đủ
@@ -108,10 +132,16 @@ paths:
           description: Không tìm thấy, body rỗng
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
     delete:
       tags: [Bills]
       operationId: deleteBill
       summary: Xóa bill (idempotent)
+      description: |
+        Yêu cầu ROLE_ADMIN. Idempotent với bill không tồn tại. Bill còn payment
+        ledger trả 409 và không bị xóa. Java core chỉ yêu cầu authenticated; đây
+        là deviation có chủ đích để chặn IDOR/leo thang quyền của ROLE_USER.
       responses:
         '200':
           description: Luôn trả success kể cả bill không tồn tại
@@ -121,6 +151,10 @@ paths:
                 $ref: '#/components/schemas/OperationResult'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/Conflict'
   /api/bills/{id}/mark-paid:
     parameters:
       - $ref: '#/components/parameters/BillId'
@@ -209,6 +243,8 @@ paths:
           description: Đã xóa hoặc không tồn tại
         '403':
           $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/Conflict'
   /api/admin/bills/edit/{id}:
     parameters:
       - $ref: '#/components/parameters/BillId'
@@ -216,6 +252,9 @@ paths:
       tags: [Admin Bills]
       operationId: adminEditBill
       summary: Sửa bill
+      description: |
+        Bill đã PAID hoặc đã có successful payment là immutable; trả 409 và
+        không thay đổi bill.
       requestBody:
         required: true
         content:
@@ -236,6 +275,8 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           description: Không tìm thấy, body rỗng
+        '409':
+          $ref: '#/components/responses/Conflict'
   /api/admin/bills/{id}/confirm-payment:
     parameters:
       - $ref: '#/components/parameters/BillId'
@@ -243,6 +284,16 @@ paths:
       tags: [Admin Bills]
       operationId: adminConfirmPayment
       summary: Xác nhận thanh toán thủ công
+      description: |
+        Idempotent theo header `Idempotency-Key` (tối đa 128 ký tự). Cùng key
+        trả lại bill đã thanh toán mà không tạo thêm payment. Reuse key cho bill
+        khác trả 409. Bill đã PAID với key mới trả 400.
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          schema:
+            type: string
+            maxLength: 128
       responses:
         '200':
           description: Bill đã thanh toán
@@ -257,6 +308,203 @@ paths:
               schema:
                 type: string
                 example: Hóa đơn đã được thanh toán
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /api/fee-units:
+    get:
+      tags: [Fee Units]
+      operationId: listFeeUnits
+      summary: Đọc đơn giá cho dropdown batch
+      description: |
+        Yêu cầu ROLE_ADMIN. Trả JSON array hai phần tử theo thứ tự WATER,
+        ELECTRICITY. `price` lấy từ `waterFeePerM3` hoặc
+        `electricityFeePerKWh`; raw rate fields được lặp lại trên mỗi phần tử.
+      responses:
+        '200':
+          description: Danh sách lựa chọn bill type
+          content:
+            application/json:
+              schema:
+                type: array
+                minItems: 2
+                maxItems: 2
+                items:
+                  $ref: '#/components/schemas/FeeUnitOption'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+    put:
+      tags: [Fee Units]
+      operationId: updateFeeUnit
+      summary: Cập nhật đơn giá singleton
+      description: |
+        Yêu cầu ROLE_ADMIN. Body vẫn là raw FeeUnit singleton (id=1, đủ 8 rate
+        fields); endpoint này chưa được frontend dùng. Parking fee phải >= 0;
+        các rate dùng để tạo bill (rent, service, water, electricity) phải
+        >= 1. Response là raw FeeUnit sau cập nhật.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/FeeUnitUpdate'
+      responses:
+        '200':
+          description: Fee unit sau cập nhật
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FeeUnit'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+  /api/bills/batch:
+    post:
+      tags: [Batch Bills]
+      operationId: createBatchBills
+      summary: Tạo bill hàng loạt
+      description: |
+        Yêu cầu ROLE_ADMIN. Chỉ chấp nhận billType `WATER` hoặc `ELECTRICITY`
+        (đúng hai lựa chọn của dropdown); giá trị khác trả 400 với body
+        `{"error":"billType: must be WATER or ELECTRICITY"}`. Amount do server
+        tính: WATER = meterReading * waterFeePerM3, ELECTRICITY =
+        meterReading * electricityFeePerKWh. Apartment được resolve qua
+        Property internal API. Mỗi `apartmentId` chỉ được xuất hiện một lần;
+        trùng trả 400. Toàn bộ bill được tạo trong một transaction và mỗi bill
+        phát một outbox `bill.created`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BatchBillRequest'
+      responses:
+        '200':
+          description: Danh sách bill đã tạo
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BatchBillResponse'
+        '400':
+          $ref: '#/components/responses/ValidationBadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '503':
+          $ref: '#/components/responses/PropertyUnavailable'
+  /api/bills/batch-update-status:
+    post:
+      tags: [Batch Bills]
+      operationId: batchUpdateBillStatus
+      summary: Cập nhật status hàng loạt
+      description: |
+        Yêu cầu ROLE_ADMIN. Cập nhật atomically; chỉ bill thực sự đổi status
+        mới phát outbox `bill.updated`. UNPAID -> PAID tạo payment
+        MANUAL/SUCCEEDED với `confirmed_by` là JWT subject nếu bill chưa có
+        successful payment. PAID -> UNPAID trả 409 khi đã có successful payment
+        và rollback toàn bộ batch.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BatchStatusRequest'
+      responses:
+        '200':
+          description: Số bill đã đổi status
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BatchStatusResponse'
+        '400':
+          $ref: '#/components/responses/ValidationBadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /api/utility-bills:
+    get:
+      tags: [Utility Bills]
+      operationId: getUtilityBillForm
+      summary: Dữ liệu form bill nước/điện
+      description: Yêu cầu ROLE_ADMIN. Apartment list lấy từ Property list-all.
+      responses:
+        '200':
+          description: Form data
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UtilityOverview'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '503':
+          $ref: '#/components/responses/PropertyUnavailable'
+  /api/utility-bills/generate:
+    post:
+      tags: [Utility Bills]
+      operationId: generateUtilityBills
+      summary: Tạo bill nước/điện từ meter readings
+      description: |
+        Yêu cầu ROLE_ADMIN. Mỗi reading dương tạo một bill riêng; reading 0
+        hoặc rỗng bị bỏ qua sau khi apartment đã được validate. Key phải là
+        `water_<apartmentNumber>` hoặc `electricity_<apartmentNumber>`.
+        Apartment không tồn tại, reading âm hoặc hai key normalize về cùng
+        `(billType, apartmentNumber)` trả 400.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UtilityGenerateRequest'
+      responses:
+        '200':
+          description: Bill đã tạo
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UtilityGenerateResponse'
+        '400':
+          $ref: '#/components/responses/ValidationBadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '503':
+          $ref: '#/components/responses/PropertyUnavailable'
+  /api/admin/export/bills:
+    get:
+      tags: [Admin Bills]
+      operationId: exportBills
+      summary: Export bill ra XLSX
+      description: |
+        Yêu cầu ROLE_ADMIN. Trả file attachment `bills.xlsx`. Cột `amount` là
+        decimal string chính xác với number format `0.00`, không qua float64.
+      responses:
+        '200':
+          description: XLSX workbook
+          headers:
+            Content-Disposition:
+              schema:
+                type: string
+                example: attachment; filename="bills.xlsx"
+          content:
+            application/vnd.openxmlformats-officedocument.spreadsheetml.sheet:
+              schema:
+                type: string
+                format: binary
+        '401':
+          $ref: '#/components/responses/Unauthorized'
         '403':
           $ref: '#/components/responses/Forbidden'
 components:
@@ -293,6 +541,18 @@ components:
         application/json:
           schema:
             $ref: '#/components/schemas/SpringError'
+    ValidationBadRequest:
+      description: Go-style validation error cho batch/utility
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    Conflict:
+      description: Xung đột trạng thái thanh toán hoặc idempotency
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
     NotFound:
       description: Không tìm thấy
       content:
@@ -428,3 +688,282 @@ components:
           type: string
           format: date
           description: Phải lớn hơn ngày hiện tại.
+    FeeUnit:
+      type: object
+      required:
+        - id
+        - apartmentPricePerM2
+        - serviceFeePerM2
+        - motorbikeParkingFeeByMonth
+        - motorbikeParkingFeeByHour
+        - carParkingFeeByMonth
+        - carParkingFeeByHour
+        - waterFeePerM3
+        - electricityFeePerKWh
+      properties:
+        id:
+          type: integer
+          format: int64
+          example: 1
+        apartmentPricePerM2:
+          type: integer
+          format: int64
+          minimum: 1
+        serviceFeePerM2:
+          type: integer
+          format: int64
+          minimum: 1
+        motorbikeParkingFeeByMonth:
+          type: integer
+          format: int64
+          minimum: 0
+        motorbikeParkingFeeByHour:
+          type: integer
+          format: int64
+          minimum: 0
+        carParkingFeeByMonth:
+          type: integer
+          format: int64
+          minimum: 0
+        carParkingFeeByHour:
+          type: integer
+          format: int64
+          minimum: 0
+        waterFeePerM3:
+          type: integer
+          format: int64
+          minimum: 1
+        electricityFeePerKWh:
+          type: integer
+          format: int64
+          minimum: 1
+    FeeUnitUpdate:
+      type: object
+      required:
+        - apartmentPricePerM2
+        - serviceFeePerM2
+        - motorbikeParkingFeeByMonth
+        - motorbikeParkingFeeByHour
+        - carParkingFeeByMonth
+        - carParkingFeeByHour
+        - waterFeePerM3
+        - electricityFeePerKWh
+      properties:
+        apartmentPricePerM2:
+          type: integer
+          format: int64
+          minimum: 1
+        serviceFeePerM2:
+          type: integer
+          format: int64
+          minimum: 1
+        motorbikeParkingFeeByMonth:
+          type: integer
+          format: int64
+          minimum: 0
+        motorbikeParkingFeeByHour:
+          type: integer
+          format: int64
+          minimum: 0
+        carParkingFeeByMonth:
+          type: integer
+          format: int64
+          minimum: 0
+        carParkingFeeByHour:
+          type: integer
+          format: int64
+          minimum: 0
+        waterFeePerM3:
+          type: integer
+          format: int64
+          minimum: 1
+        electricityFeePerKWh:
+          type: integer
+          format: int64
+          minimum: 1
+    FeeUnitOption:
+      type: object
+      required:
+        - id
+        - code
+        - name
+        - price
+        - unit
+        - active
+        - apartmentPricePerM2
+        - serviceFeePerM2
+        - motorbikeParkingFeeByMonth
+        - motorbikeParkingFeeByHour
+        - carParkingFeeByMonth
+        - carParkingFeeByHour
+        - waterFeePerM3
+        - electricityFeePerKWh
+      properties:
+        id:
+          type: integer
+          format: int64
+          example: 1
+        code:
+          $ref: '#/components/schemas/BatchBillType'
+        name:
+          type: string
+          example: Nước
+        price:
+          type: integer
+          format: int64
+          description: waterFeePerM3 hoặc electricityFeePerKWh tương ứng.
+        unit:
+          type: string
+          example: m³
+        active:
+          type: boolean
+          example: true
+        apartmentPricePerM2:
+          type: integer
+          format: int64
+        serviceFeePerM2:
+          type: integer
+          format: int64
+        motorbikeParkingFeeByMonth:
+          type: integer
+          format: int64
+        motorbikeParkingFeeByHour:
+          type: integer
+          format: int64
+        carParkingFeeByMonth:
+          type: integer
+          format: int64
+        carParkingFeeByHour:
+          type: integer
+          format: int64
+        waterFeePerM3:
+          type: integer
+          format: int64
+        electricityFeePerKWh:
+          type: integer
+          format: int64
+    BatchBillType:
+      type: string
+      enum: [WATER, ELECTRICITY]
+    BatchBillItem:
+      type: object
+      required: [apartmentId, meterReading]
+      properties:
+        apartmentId:
+          type: integer
+          format: int64
+          minimum: 1
+        meterReading:
+          type: number
+          minimum: 0
+          description: Phải > 0 để amount tính ra >= 1.
+    BatchBillRequest:
+      type: object
+      required: [billType, dueDate, apartments]
+      properties:
+        billType:
+          $ref: '#/components/schemas/BatchBillType'
+        dueDate:
+          type: string
+          format: date
+          description: Phải lớn hơn ngày hiện tại.
+        apartments:
+          type: array
+          minItems: 1
+          items:
+            $ref: '#/components/schemas/BatchBillItem'
+    BatchBillResponse:
+      type: object
+      required: [created]
+      properties:
+        created:
+          type: array
+          items:
+            $ref: '#/components/schemas/BillFull'
+    BatchStatusRequest:
+      type: object
+      required: [ids, status]
+      properties:
+        ids:
+          type: array
+          minItems: 1
+          items:
+            type: integer
+            format: int64
+            minimum: 1
+        status:
+          $ref: '#/components/schemas/BillStatus'
+    BatchStatusResponse:
+      type: object
+      required: [updated]
+      properties:
+        updated:
+          type: integer
+          example: 2
+    UtilityApartment:
+      type: object
+      properties:
+        id:
+          type: integer
+          format: int64
+        apartmentNumber:
+          type: string
+        floor:
+          type: integer
+          nullable: true
+        area:
+          type: number
+          nullable: true
+        status:
+          type: string
+          nullable: true
+        type:
+          type: string
+          nullable: true
+    UtilityOverview:
+      type: object
+      required: [apartments, waterFeePerM3, electricityFeePerKWh, defaultDueDate]
+      properties:
+        apartments:
+          type: array
+          items:
+            $ref: '#/components/schemas/UtilityApartment'
+        waterFeePerM3:
+          type: integer
+          format: int64
+        electricityFeePerKWh:
+          type: integer
+          format: int64
+        defaultDueDate:
+          type: string
+          format: date
+          description: Hôm nay + 10 ngày.
+    UtilityGenerateRequest:
+      type: object
+      required: [formData, dueDate]
+      properties:
+        formData:
+          type: object
+          description: |
+            Key là `water_<apartmentNumber>` hoặc
+            `electricity_<apartmentNumber>`. Giá trị number hoặc numeric
+            string; chuỗi rỗng bị bỏ qua.
+          additionalProperties:
+            type: number
+          example:
+            water_A0001: 10.5
+            electricity_A0001: 220
+        dueDate:
+          type: string
+          format: date
+    UtilityGenerateResponse:
+      type: object
+      required: [created, bills]
+      properties:
+        created:
+          type: integer
+          example: 2
+        bills:
+          type: array
+          items:
+            $ref: '#/components/schemas/BillFull'

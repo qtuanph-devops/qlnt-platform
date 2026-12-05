@@ -135,7 +135,8 @@ func (h *ApartmentHandler) writeRuntimeError(c *gin.Context, err error) {
 		"path", c.FullPath(),
 		"error", err,
 	)
-	c.String(http.StatusInternalServerError, "Runtime Exception occurred: %s", err.Error())
+	// Keep the core text prefix but do not leak SQL/driver details to clients.
+	c.String(http.StatusInternalServerError, "Runtime Exception occurred: internal server error")
 }
 
 func (h *ApartmentHandler) writeNullEnumError(c *gin.Context) {

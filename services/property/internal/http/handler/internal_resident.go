@@ -39,11 +39,24 @@ type SyncResidentApartmentsRequest struct {
 	ApartmentNumbers []string `json:"apartmentNumbers"`
 }
 
+// InternalFirstOccupancy is an ACTIVE occupancy whose initial bills have not
+// been acknowledged by billing yet.
+type InternalFirstOccupancy struct {
+	ApartmentNumber string `json:"apartmentNumber"`
+	OccupancyID     int64  `json:"occupancyId"`
+}
+
 // SyncResidentApartmentsResponse reports the applied diff.
+//
+// FirstOccupancy carries the durable PENDING first occupancies of the resident
+// so a retried sync still surfaces an apartment whose billing call failed.
+// FirstOccupancyApartmentNumbers is kept for backwards compatibility and only
+// lists first occupancies created by this sync call.
 type SyncResidentApartmentsResponse struct {
-	Added                          []string `json:"added"`
-	Removed                        []string `json:"removed"`
-	FirstOccupancyApartmentNumbers []string `json:"firstOccupancyApartmentNumbers"`
+	Added                          []string                 `json:"added"`
+	Removed                        []string                 `json:"removed"`
+	FirstOccupancy                 []InternalFirstOccupancy `json:"firstOccupancy"`
+	FirstOccupancyApartmentNumbers []string                 `json:"firstOccupancyApartmentNumbers"`
 }
 
 // ResidentProjectionUpsert is the body of PUT
@@ -112,8 +125,29 @@ func (h *InternalResidentHandler) SyncApartments(c *gin.Context) {
 	c.JSON(http.StatusOK, SyncResidentApartmentsResponse{
 		Added:                          nonNilStrings(result.Added),
 		Removed:                        nonNilStrings(result.Removed),
+		FirstOccupancy:                 toInternalFirstOccupancies(result.FirstOccupancy),
 		FirstOccupancyApartmentNumbers: nonNilStrings(result.FirstOccupancyApartmentNumbers),
 	})
+}
+
+// CompleteBilling handles POST
+// /internal/v1/residents/{id}/apartments/{apartmentNumber}/billing-complete.
+// It acknowledges that billing created the initial bills for the resident's
+// first occupancy in that apartment. The call is idempotent and returns 204;
+// 404 means there is no ACTIVE occupancy for the pair.
+func (h *InternalResidentHandler) CompleteBilling(c *gin.Context) {
+	residentID, ok := parseInternalID(c, "id")
+	if !ok {
+		platform.AbortWithError(c, http.StatusBadRequest, "invalid resident id")
+		return
+	}
+
+	if err := h.service.MarkBillingComplete(c.Request.Context(), residentID, c.Param("apartmentNumber")); err != nil {
+		h.writeError(c, err)
+		return
+	}
+
+	c.Status(http.StatusNoContent)
 }
 
 // UpsertProjection handles PUT /internal/v1/residents/{id}/projection.
@@ -174,4 +208,15 @@ func nonNilStrings(values []string) []string {
 		return make([]string, 0)
 	}
 	return values
+}
+
+func toInternalFirstOccupancies(items []domain.FirstOccupancy) []InternalFirstOccupancy {
+	response := make([]InternalFirstOccupancy, 0, len(items))
+	for _, item := range items {
+		response = append(response, InternalFirstOccupancy{
+			ApartmentNumber: item.ApartmentNumber,
+			OccupancyID:     item.OccupancyID,
+		})
+	}
+	return response
 }

@@ -53,7 +53,9 @@ paths:
         `residentName` là tên các resident của căn hộ, join bằng `", "`; rỗng
         `""` nếu không có resident.
 
-        Auth: bất kỳ user đã xác thực (rule `anyRequest().authenticated()`).
+        Auth: `ROLE_ADMIN`. Core chỉ yêu cầu authenticated, nhưng response chứa
+        `residentName` (PII) nên Property giới hạn cho admin. Đây là deviation
+        có chủ đích (D11).
       x-core-source: services/core/src/main/java/com/example/demo/controller/ApartmentAPIController.java#L34-L40
       responses:
         '200':
@@ -106,6 +108,9 @@ paths:
 
         `status`/`type` so khớp enum **case-sensitive**. `apartmentNumber` và
         `roomNumber` so khớp substring, không phân biệt hoa thường.
+
+        Auth: `ROLE_ADMIN`. Core chỉ yêu cầu authenticated, nhưng response chứa
+        `residentName` (PII) nên Property giới hạn cho admin (D11).
 
         Không có `ORDER BY`; thứ tự do database quyết định. Với OR, core dùng
         `HashSet` nên thứ tự càng không đảm bảo.
@@ -557,14 +562,17 @@ components:
         hoặc token thiếu/sai. Core trả 403 với body rỗng.
     CoreRuntimeError:
       description: |
-        Lỗi runtime chưa được xử lý, bị `GlobalExceptionHandler` bắt và trả
-        plain text với tiền tố `Runtime Exception occurred: `. Đây là hành vi
-        của core, không phải Problem Details.
+        Lỗi runtime chưa được xử lý. Property giữ tiền tố plain text
+        `Runtime Exception occurred: ` của core nhưng không trả message SQL/DB
+        thô cho client; các lỗi repository bất ngờ trả
+        `Runtime Exception occurred: internal server error` và chi tiết chỉ nằm
+        trong log (D10). Trường hợp core-parity có kiểm soát như status/type
+        null vẫn trả `Runtime Exception occurred: null`.
       content:
         text/plain:
           schema:
             type: string
-          example: 'Runtime Exception occurred: Resident not found'
+          example: 'Runtime Exception occurred: internal server error'
   schemas:
     ApartmentStatus:
       type: string
@@ -653,6 +661,7 @@ components:
         - apartmentNumber
         - roomNumber
         - status
+        - isActive
       properties:
         id:
           type: integer
@@ -676,6 +685,13 @@ components:
             list/filter sẽ 500 nếu gặp status null vì gọi `.name()`.
           allOf:
             - $ref: '#/components/schemas/ApartmentStatus'
+        isActive:
+          type: boolean
+          description: |
+            Frontend-compatibility field (D9), không phải cột DB. `VACANT` hoặc
+            null → `false`; `RENT`/`OCCUPIED` → `true`. Không có trong public
+            `ApartmentListItem`.
+          example: true
         billIds:
           type: array
           nullable: true

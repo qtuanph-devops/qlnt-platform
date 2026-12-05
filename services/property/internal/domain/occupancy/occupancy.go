@@ -24,6 +24,16 @@ const (
 	StatusOccupied = "OCCUPIED"
 )
 
+// Billing statuses stored in apartment_occupancies.billing_status.
+const (
+	// BillingStatusPending marks a first occupancy whose initial bills have
+	// not been acknowledged by billing yet.
+	BillingStatusPending = "PENDING"
+	// BillingStatusDone marks an occupancy whose billing obligation is settled
+	// or not applicable (second and later occupants).
+	BillingStatusDone = "DONE"
+)
+
 var (
 	// ErrApartmentNotFound is returned when the apartment does not exist.
 	ErrApartmentNotFound = errors.New("apartment not found")
@@ -35,8 +45,14 @@ var (
 	// ErrResidentIDMismatch is returned when the projection body residentId
 	// does not match the path ID.
 	ErrResidentIDMismatch = errors.New("residentId does not match path")
+	// ErrInvalidProjection is returned when the projection body fails basic
+	// read-model validation, such as an empty fullName.
+	ErrInvalidProjection = errors.New("invalid projection")
 	// ErrRepositoryNotConfigured guards against a nil repository.
 	ErrRepositoryNotConfigured = errors.New("occupancy repository is not configured")
+	// ErrOccupancyNotFound is returned when the resident has no ACTIVE
+	// occupancy in the requested apartment.
+	ErrOccupancyNotFound = errors.New("active occupancy not found")
 )
 
 // ApartmentNumberNotFoundError reports a sync request containing an apartment
@@ -108,6 +124,18 @@ type SyncResult struct {
 	Added                          []string
 	Removed                        []string
 	FirstOccupancyApartmentNumbers []string
+	// FirstOccupancy lists every ACTIVE occupancy of the resident with
+	// billing_status=PENDING, ordered by apartment ID. It includes pending
+	// occupancies created by earlier syncs, so a caller can retry after a
+	// billing failure without re-billing second occupants.
+	FirstOccupancy []FirstOccupancy
+}
+
+// FirstOccupancy identifies an ACTIVE occupancy whose initial bills have not
+// been acknowledged by billing yet.
+type FirstOccupancy struct {
+	ApartmentNumber string
+	OccupancyID     int64
 }
 
 // Projection is the read model of a resident owned by identity.

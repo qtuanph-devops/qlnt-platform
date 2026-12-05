@@ -22,12 +22,18 @@ info:
         occupancy ACTIVE trả `becameVacant=false`, status hiện tại.
       - `PUT .../apartments` là **full-set sync**: set gửi lên thay thế toàn bộ
         set hiện tại (thêm phần thiếu, xóa phần thừa), không phải append.
+      - `POST .../apartments/{apartmentNumber}/billing-complete` idempotent; đánh
+        dấu `billing_status='DONE'` cho occupancy ACTIVE, trả 204 kể cả khi đã
+        DONE, và 404 khi resident không có occupancy ACTIVE ở apartment đó.
       - `PUT .../projection` là upsert idempotent.
       - `DELETE .../projection` idempotent, trả 204 kể cả khi không tồn tại.
     - Property **không ghi bảng `residents` gốc** của identity. `resident_projection`
       chỉ là read model; identity là source of truth.
     - `firstOccupancy` / `firstOccupancyApartmentNumbers` được trả về để
-      orchestrator gọi billing. **Property không tạo bill.**
+      orchestrator gọi billing. **Property không tạo bill.** Sau khi billing tạo
+      bill thành công, orchestrator gọi `billing-complete` để tắt tín hiệu
+      `PENDING`; nếu billing fail, lần sync sau vẫn trả lại apartment đó trong
+      `firstOccupancy`.
     - Error body của internal API dùng JSON `{ "error": "..." }`, khác với
       public API (xem `api/openapi.yaml`).
 servers:
@@ -41,6 +47,32 @@ tags:
   - name: Internal Residents
     description: Đồng bộ resident projection và apartment set
 paths:
+  /internal/v1/apartments:
+    get:
+      tags:
+        - Internal Apartments
+      operationId: internalListApartments
+      summary: Danh sách toàn bộ apartment
+      description: |
+        Trả toàn bộ apartment, sắp xếp theo `id` tăng dần. Dùng cho các read
+        model nội bộ cần ánh xạ floor/apartment number, ví dụ BFF filter theo
+        tầng và chuẩn bị hóa đơn tiện ích.
+
+        Không phân trang. Database rỗng trả `[]`. Không trả `null`.
+      responses:
+        '200':
+          description: Danh sách apartment
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/InternalApartment'
+        '401':
+          $ref: '#/components/responses/InternalUnauthorized'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
   /internal/v1/apartments/{id}:
     get:
       tags:
@@ -175,8 +207,10 @@ paths:
 
         - Nếu apartment đang `VACANT` → chuyển `RENT`.
         - Các status khác giữ nguyên (theo hành vi core).
+        - Occupancy được tạo với `billing_status='PENDING'`; occupancy thứ hai
+          trở đi có `billing_status='DONE'`.
         - Property **không** tạo bill; orchestrator dùng `firstOccupancy` để gọi
-          billing.
+          billing, sau đó gọi `billing-complete` để tắt tín hiệu PENDING.
 
         `residentId` phải tồn tại trong `resident_projection`, nếu không trả 404.
       parameters:
@@ -288,11 +322,18 @@ paths:
         occupancy cho apartment chưa có, kết thúc occupancy của apartment không
         còn trong set. Thực hiện trong một transaction.
 
-        Idempotent: gửi lại cùng set trả các array rỗng.
+        Idempotent: gửi lại cùng set trả `added`/`removed` rỗng;
+        `firstOccupancy` vẫn giữ các occupancy còn `PENDING`.
 
         `added`/`removed` là apartment number. `firstOccupancyApartmentNumbers`
-        là các apartment mà lần add này là occupancy ACTIVE đầu tiên; orchestrator
-        dùng danh sách này gọi billing. Property không tạo bill.
+        chỉ liệt kê first occupancy được tạo trong lần sync này (giữ tương thích).
+
+        `firstOccupancy` là tín hiệu **bền vững**: liệt kê mọi occupancy ACTIVE
+        của resident còn `billing_status='PENDING'`, kèm `occupancyId`, sắp xếp
+        theo apartment ID. Vì đọc từ trạng thái lưu trong DB, retry sau khi
+        billing fail vẫn trả lại đúng apartment/occupancy cần tạo bill; second
+        occupant đã `DONE` không bao giờ bị trả lại. Orchestrator gọi
+        `billing-complete` sau khi billing thành công. Property không tạo bill.
 
         Apartment number không tồn tại → 400, không áp dụng partial update.
       parameters:
@@ -319,8 +360,47 @@ paths:
                   - A0001
                 removed:
                   - A0003
+                firstOccupancy:
+                  - apartmentNumber: A0001
+                    occupancyId: 42
                 firstOccupancyApartmentNumbers:
                   - A0001
+        '400':
+          $ref: '#/components/responses/InternalBadRequest'
+        '401':
+          $ref: '#/components/responses/InternalUnauthorized'
+        '404':
+          $ref: '#/components/responses/InternalNotFound'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /internal/v1/residents/{id}/apartments/{apartmentNumber}/billing-complete:
+    post:
+      tags:
+        - Internal Residents
+      operationId: internalCompleteResidentApartmentBilling
+      summary: Đánh dấu billing đã tạo bill cho first occupancy
+      description: |
+        Xác nhận billing đã tạo các bill ban đầu cho occupancy ACTIVE đầu tiên
+        của resident tại apartment. Property set `billing_status='DONE'` trên
+        occupancy ACTIVE tương ứng để các lần sync sau không trả lại apartment
+        này trong `firstOccupancy`.
+
+        Idempotent: gọi lại khi đã `DONE` vẫn trả 204. Trả 404 khi resident
+        không có occupancy ACTIVE tại apartment (hoặc apartment number không
+        tồn tại). Property không tạo bill và không xóa bill đã tạo.
+      parameters:
+        - $ref: '#/components/parameters/ResidentId'
+        - name: apartmentNumber
+          in: path
+          required: true
+          description: Apartment number, so khớp chính xác (case-sensitive).
+          schema:
+            type: string
+          example: A0001
+      responses:
+        '204':
+          description: Đã đánh dấu DONE (hoặc đã DONE trước đó), không có body
         '400':
           $ref: '#/components/responses/InternalBadRequest'
         '401':
@@ -635,6 +715,7 @@ components:
       required:
         - added
         - removed
+        - firstOccupancy
         - firstOccupancyApartmentNumbers
       properties:
         added:
@@ -649,15 +730,42 @@ components:
             type: string
           example:
             - A0003
+        firstOccupancy:
+          type: array
+          description: |
+            Mọi occupancy ACTIVE của resident còn `billing_status='PENDING'`,
+            sắp xếp theo apartment ID. Bao gồm occupancy PENDING từ các lần sync
+            trước, nên retry sau khi billing fail vẫn thấy apartment cần tạo
+            bill. Gọi `billing-complete` để chuyển sang `DONE`.
+          items:
+            $ref: '#/components/schemas/FirstOccupancy'
+          example:
+            - apartmentNumber: A0001
+              occupancyId: 42
         firstOccupancyApartmentNumbers:
           type: array
           description: |
-            Các apartment number có occupancy ACTIVE đầu tiên trong lần sync này.
-            Orchestrator dùng để gọi billing; property không tạo bill.
+            Các apartment number có occupancy ACTIVE đầu tiên **trong lần sync
+            này**. Giữ lại để tương thích với caller cũ; caller mới nên dùng
+            `firstOccupancy` để có `occupancyId` và retry được sau lỗi billing.
           items:
             type: string
           example:
             - A0001
+    FirstOccupancy:
+      type: object
+      required:
+        - apartmentNumber
+        - occupancyId
+      properties:
+        apartmentNumber:
+          type: string
+          example: A0001
+        occupancyId:
+          type: integer
+          format: int64
+          description: ID của row `apartment_occupancies` đang PENDING.
+          example: 42
     ResidentProjectionUpsert:
       type: object
       required:

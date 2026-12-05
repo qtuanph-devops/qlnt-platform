@@ -1,6 +1,9 @@
 package billing
 
-import "context"
+import (
+	"context"
+	"time"
+)
 
 // Repository is the persistence port for bills, fee units, payments and the
 // outbox. Every write that changes a bill and emits an event must be atomic.
@@ -26,6 +29,21 @@ type Repository interface {
 	// GetFeeUnit returns the singleton fee unit, creating the default row when
 	// it does not exist.
 	GetFeeUnit(ctx context.Context) (*FeeUnit, error)
+	// UpdateFeeUnit replaces the singleton fee unit.
+	UpdateFeeUnit(ctx context.Context, unit FeeUnit) (*FeeUnit, error)
+	// CreateBatch inserts every bill and its bill.created event atomically.
+	CreateBatch(ctx context.Context, inputs []CreateBillInput) ([]Bill, error)
+	// UpdateStatusBatch changes the status of the given bills atomically and
+	// emits bill.updated for each bill whose status changed. Moving to PAID
+	// records a successful MANUAL payment when one does not exist yet.
+	UpdateStatusBatch(ctx context.Context, ids []int64, status BillStatus, confirmedBy string) (int, error)
+	// RemindDueSoonBills emits bill.due-soon for UNPAID bills due five days
+	// after today and stamps reminder_sent_on in the same transaction.
+	RemindDueSoonBills(ctx context.Context, today time.Time) (int, error)
+	// PendingOutbox returns unpublished events ordered by ID.
+	PendingOutbox(ctx context.Context, limit int) ([]OutboxEvent, error)
+	// AckOutbox marks one event published. Repeating the call is a no-op.
+	AckOutbox(ctx context.Context, id int64) error
 	// FirstOccupancy creates the initial bill set idempotently by requestId.
 	FirstOccupancy(ctx context.Context, input FirstOccupancyInput) (FirstOccupancyResult, error)
 	// ListByApartment returns bills of one apartment ordered by ID.

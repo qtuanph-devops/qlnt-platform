@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"sync"
 	"syscall"
 	"time"
 
@@ -15,8 +16,11 @@ import (
 
 	propertyclient "github.com/qtuanph-devops/qlnt-platform/services/billing/internal/client/property"
 	"github.com/qtuanph-devops/qlnt-platform/services/billing/internal/config"
+	domain "github.com/qtuanph-devops/qlnt-platform/services/billing/internal/domain"
 	httpapi "github.com/qtuanph-devops/qlnt-platform/services/billing/internal/http"
 	"github.com/qtuanph-devops/qlnt-platform/services/billing/internal/platform"
+	"github.com/qtuanph-devops/qlnt-platform/services/billing/internal/reminder"
+	"github.com/qtuanph-devops/qlnt-platform/services/billing/internal/repository/postgres"
 )
 
 const shutdownTimeout = 10 * time.Second
@@ -62,13 +66,36 @@ func run() error {
 	}
 
 	property := propertyclient.New(cfg.PropertyBaseURL, cfg.PropertyInternalToken)
+	repository := postgres.New(pool, logger, cfg.QRBaseURL)
+	billingService := domain.NewService(repository, property, cfg.QRBaseURL)
+
+	jobCtx, cancelJobs := context.WithCancel(ctx)
+	var reminderWG sync.WaitGroup
+	if cfg.ReminderEnabled {
+		runner := reminder.New(billingService, cfg.ReminderHour, logger)
+		reminderWG.Add(1)
+		go func() {
+			defer reminderWG.Done()
+			runner.Start(jobCtx)
+		}()
+		logger.Info("bill due-soon reminder enabled", "hour_utc", cfg.ReminderHour)
+	} else {
+		logger.Info("bill due-soon reminder disabled")
+	}
+	stopReminder := func() {
+		cancelJobs()
+		reminderWG.Wait()
+	}
+	defer stopReminder()
 
 	router := httpapi.NewRouter(httpapi.Dependencies{
-		Config:   cfg,
-		DB:       pool,
-		Logger:   logger,
-		JWTKey:   jwtKey,
-		Property: property,
+		Config:     cfg,
+		DB:         pool,
+		Logger:     logger,
+		JWTKey:     jwtKey,
+		Property:   property,
+		Repository: repository,
+		Service:    billingService,
 	})
 
 	server := &http.Server{
@@ -103,6 +130,8 @@ func run() error {
 	case <-ctx.Done():
 		logger.Info("shutdown signal received")
 	}
+
+	stopReminder()
 
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
 	defer cancel()

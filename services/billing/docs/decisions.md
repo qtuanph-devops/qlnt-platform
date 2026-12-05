@@ -51,13 +51,15 @@ hành vi Billing và lý do.
 - Core trả Spring Boot default error body cho `@Valid` failures:
   `{timestamp,status,error,path}`; không trả field message.
 - Billing giữ đúng shape này cho admin create/edit và filter parse errors.
-- Field-level chi tiết được log nội bộ, không đưa ra response.
+- Batch/utility validation trả Go shape `{"error":"<field>: <message>"}` để
+  client đọc được lý do cụ thể (ví dụ billType phải WATER/ELECTRICITY).
+- Field-level chi tiết khác được log nội bộ, không đưa ra response.
 
 ## D6 — Notification
 
 - Core tạo `notifications` trực tiếp trong `BillService`.
 - Billing chỉ ghi `outbox_events` (`bill.created`, `bill.updated`, `bill.paid`,
-  `bill.deleted`).
+  `bill.deleted`, `bill.due-soon`).
 - Trong giai đoạn parallel, core vẫn gửi notification. Khi Notification service
   hoàn thành, consumer đọc outbox.
 - Billing không ghi DB notification.
@@ -70,6 +72,8 @@ hành vi Billing và lý do.
 - Billing gọi Property internal by-floor, sau đó filter `bills.apartment_number`.
 - Nếu Property không reachable, Billing trả 503 thay vì trả kết quả sai.
 - `floors` rỗng hoặc toàn token invalid bị bỏ qua giống core.
+- Billing chấp nhận comma, `|` và `;` làm separator để tương thích các bản
+  frontend cũ; contract vẫn ghi comma là format chuẩn.
 - AND + floor không match apartment nào -> `[]`.
 - OR + floor không match + không còn điều kiện khác -> `[]`.
 
@@ -110,7 +114,7 @@ hành vi Billing và lý do.
 
 ## D12 — Deferred endpoints
 
-Các endpoint frontend đang gọi nhưng core chưa implement được defer khỏi v1:
+Các endpoint từng bị defer đã được implement trong các cut sau:
 
 - `POST /api/bills/batch-update-status`
 - `POST /api/bills/batch`
@@ -118,4 +122,52 @@ Các endpoint frontend đang gọi nhưng core chưa implement được defer kh
 - `/api/utility-bills/**`
 - `/api/admin/export/bills`
 
-Không thêm contract mới khi chưa chốt với frontend.
+Chúng vẫn giữ path/JSON đã chốt với frontend.
+
+## D13 — Payment ledger integrity
+
+- `payments.bill_id` dùng `ON DELETE RESTRICT`; xóa bill còn payment trả 409
+  `{"error":"Không thể xóa hóa đơn đã có thanh toán"}`.
+- Bill `PAID` hoặc bill có successful payment là immutable: admin edit trả 409.
+- Batch `PAID -> UNPAID` bị từ chối 409 nếu bill có successful payment; nếu
+  không có payment (ví dụ bill được mark-paid compatibility) thì được phép.
+- Batch `UNPAID -> PAID` tạo một payment `MANUAL/SUCCEEDED` với amount bằng
+  bill amount và `confirmed_by` là JWT subject, trong cùng transaction với
+  status update/outbox.
+- Partial unique index `payments(bill_id) WHERE provider='MANUAL' AND
+  status='SUCCEEDED'` bảo đảm không thể có hai successful manual payment cho
+  cùng bill. Confirm-payment replay cùng `Idempotency-Key` trả lại bill cũ.
+
+## D14 — Idempotency scope
+
+- `billing_requests` lưu `bill_id` và có `UNIQUE (request_id, request_type)`;
+  `request_id` vẫn là primary key nên một ID không thể thuộc hai operation.
+- Lookup/save luôn scope theo `request_type`.
+- Manual payment so sánh cả `billing_requests.bill_id` và `response.billId` với
+  bill đang thanh toán; mismatch trả 409.
+- Cross-type reuse trả 409. Response JSON hỏng/thiếu bill IDs trả lỗi server
+  thay vì bị coi là chưa xử lý.
+- `requestId`/`Idempotency-Key` dài quá 128 ký tự trả 400.
+
+## D15 — Fee-unit zero semantics
+
+- Parking fee được phép `0`.
+- Các rate dùng để tạo bill (`apartmentPricePerM2`, `serviceFeePerM2`,
+  `waterFeePerM3`, `electricityFeePerKWh`) phải `>= 1`; vì vậy positive reading
+  luôn tạo amount `>= 1`.
+- Utility generation validate apartment cho cả reading `0` trước khi skip.
+
+## D16 — Duplicate batch input
+
+- Mỗi `apartmentId` chỉ xuất hiện một lần trong batch create.
+- Utility key được normalize bằng `(billType, trimmed apartmentNumber)`;
+  hai key trùng normalized trả 400.
+- Lý do: tránh hai bill/outbox event cho cùng apartment và cùng loại.
+
+## D17 — Reminder window and retry
+
+- Job chọn `due_date BETWEEN current_date AND current_date + 5` để bắt kịp bill
+  tạo/sửa sau lần chạy đầu.
+- Run lỗi retry sau 15 phút trong cùng ngày; `lastRunDate` chỉ được set sau khi
+  run thành công. `reminder_sent_on` vẫn là idempotency guard ở DB.
+- `dueSoonDate` trong event là due date thực tế của từng bill.

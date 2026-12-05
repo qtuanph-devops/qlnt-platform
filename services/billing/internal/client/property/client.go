@@ -34,6 +34,10 @@ func New(baseURL, token string) *Client {
 		token:   token,
 		http: &http.Client{
 			Timeout: 5 * time.Second,
+			CheckRedirect: func(*http.Request, []*http.Request) error {
+				// Never forward X-Internal-Token to a redirect target.
+				return http.ErrUseLastResponse
+			},
 			Transport: &http.Transport{
 				DialContext: (&net.Dialer{
 					Timeout:   2 * time.Second,
@@ -66,6 +70,29 @@ func (c *Client) GetApartmentByNumber(ctx context.Context, number string) (*doma
 		return nil, err
 	}
 	return toSnapshot(item), nil
+}
+
+// GetApartmentByID returns an apartment or domain.ErrApartmentNotFound.
+func (c *Client) GetApartmentByID(ctx context.Context, id int64) (*domain.ApartmentSnapshot, error) {
+	path := "/internal/v1/apartments/" + strconv.FormatInt(id, 10)
+	var item apartmentResponse
+	if err := c.get(ctx, path, &item); err != nil {
+		return nil, err
+	}
+	return toSnapshot(item), nil
+}
+
+// ListApartments returns every apartment ordered by ID.
+func (c *Client) ListApartments(ctx context.Context) ([]domain.ApartmentSnapshot, error) {
+	var items []apartmentResponse
+	if err := c.get(ctx, "/internal/v1/apartments", &items); err != nil {
+		return nil, err
+	}
+	snapshots := make([]domain.ApartmentSnapshot, 0, len(items))
+	for _, item := range items {
+		snapshots = append(snapshots, *toSnapshot(item))
+	}
+	return snapshots, nil
 }
 
 // ListApartmentsByFloors returns apartments on the given floors.

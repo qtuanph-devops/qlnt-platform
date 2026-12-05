@@ -15,6 +15,7 @@ func RegisterInternalRoutes(
 	residentHandler *handler.InternalResidentHandler,
 ) {
 	apartments := internal.Group("/apartments")
+	apartments.GET("", apartmentHandler.ListApartments)
 	apartments.GET("/by-floor", apartmentHandler.ListByFloors)
 	apartments.GET("/by-number/:number", apartmentHandler.GetApartmentByNumber)
 	apartments.GET("/:id", apartmentHandler.GetApartment)
@@ -25,6 +26,7 @@ func RegisterInternalRoutes(
 	residents := internal.Group("/residents")
 	residents.GET("/:id/apartments", residentHandler.ListApartments)
 	residents.PUT("/:id/apartments", residentHandler.SyncApartments)
+	residents.POST("/:id/apartments/:apartmentNumber/billing-complete", residentHandler.CompleteBilling)
 	residents.PUT("/:id/projection", residentHandler.UpsertProjection)
 	residents.DELETE("/:id/projection", residentHandler.DeleteProjection)
 }

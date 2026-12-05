@@ -93,8 +93,10 @@ func parseFloors(raw string) []int32 {
 	if raw == "" {
 		return nil
 	}
+	// The contract uses commas; older admin builds sent pipes and semicolons.
+	normalized := strings.NewReplacer("|", ",", ";", ",").Replace(raw)
 	floors := make([]int32, 0)
-	for _, part := range strings.Split(raw, ",") {
+	for _, part := range strings.Split(normalized, ",") {
 		part = strings.TrimSpace(part)
 		if part == "" {
 			continue

@@ -905,6 +905,7 @@ Ingress/Gateway public.
 
 | Method | Path | Ý nghĩa |
 |---|---|---|
+| GET | `/internal/v1/apartments` | Danh sách toàn bộ apartment, `ORDER BY id` |
 | GET | `/internal/v1/apartments/{id}` | Apartment theo ID |
 | GET | `/internal/v1/apartments/by-number/{number}` | Apartment theo number |
 | GET | `/internal/v1/apartments/{id}/occupants` | Occupant ACTIVE |
@@ -912,6 +913,7 @@ Ingress/Gateway public.
 | DELETE | `/internal/v1/apartments/{id}/occupants/{residentId}` | Kết thúc occupancy |
 | GET | `/internal/v1/residents/{id}/apartments` | Apartment của resident |
 | PUT | `/internal/v1/residents/{id}/apartments` | Full-set sync apartment numbers |
+| POST | `/internal/v1/residents/{id}/apartments/{apartmentNumber}/billing-complete` | Đánh dấu first occupancy đã được billing |
 | PUT | `/internal/v1/residents/{id}/projection` | Upsert projection |
 | DELETE | `/internal/v1/residents/{id}/projection` | Xóa projection, 204 |
 
@@ -923,7 +925,10 @@ Ingress/Gateway public.
 - `DELETE .../occupants/{residentId}`: idempotent. Gọi lại khi không còn ACTIVE →
   `becameVacant=false`, status hiện tại.
 - `PUT .../apartments`: full-set sync, không phải append. Gửi lại cùng set → các
-  array `added`/`removed`/`firstOccupancyApartmentNumbers` rỗng.
+  array `added`/`removed`/`firstOccupancyApartmentNumbers` rỗng, nhưng
+  `firstOccupancy` vẫn trả các occupancy còn `PENDING`.
+- `POST .../billing-complete`: idempotent, 204 kể cả khi đã `DONE`; 404 khi
+  resident không có occupancy ACTIVE tại apartment.
 - `PUT .../projection`: upsert idempotent.
 - `DELETE .../projection`: idempotent, 204 kể cả khi không tồn tại.
 
@@ -940,8 +945,15 @@ Ingress/Gateway public.
   apartment.
 - Khi first occupancy: nếu apartment `VACANT` → `RENT`; các status khác giữ
   nguyên (theo core).
-- `firstOccupancyApartmentNumbers` của PUT sync liệt kê các apartment number có
-  first occupancy trong lần sync đó.
+- `apartment_occupancies.billing_status` là tín hiệu bền vững: first occupancy
+  được tạo với `PENDING`, second occupant trở đi và dữ liệu cũ/seed là `DONE`.
+- `firstOccupancy` của PUT sync liệt kê **mọi** occupancy ACTIVE còn `PENDING`
+  của resident (kèm `occupancyId`, sắp theo apartment ID), nên retry sau khi
+  billing fail vẫn thấy apartment cần tạo bill.
+- `firstOccupancyApartmentNumbers` chỉ liệt kê first occupancy tạo trong lần sync
+  hiện tại; giữ cho tương thích.
+- Sau khi billing thành công, gọi `billing-complete` để chuyển `PENDING` → `DONE`;
+  sync thường không bao giờ reset `DONE` về `PENDING`.
 - Orchestrator dùng các tín hiệu này để gọi billing; **property không tạo bill**.
 - Khi remove occupant cuối: `becameVacant=true` chỉ nếu status `RENT` → `VACANT`;
   `OCCUPIED` giữ nguyên (theo core).

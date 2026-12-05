@@ -129,15 +129,6 @@ ORDER BY floor`)
 	return floors, nil
 }
 
-// BatchUpdateStatus is a compatibility alias for UpdateStatusByIDs.
-func (r *PostgresRepository) BatchUpdateStatus(ctx context.Context, ids []int64, status string) (int64, error) {
-	updated, err := r.UpdateStatusByIDs(ctx, ids, status)
-	if err != nil {
-		return 0, err
-	}
-	return int64(updated), nil
-}
-
 func scanApartments(rows pgx.Rows) ([]domain.Apartment, error) {
 	apartments := make([]domain.Apartment, 0)
 	for rows.Next() {
