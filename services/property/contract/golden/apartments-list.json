@@ -1,0 +1,52 @@
+[
+  {
+    "id": 1,
+    "apartmentNumber": "A0001",
+    "roomNumber": "101",
+    "floor": 1,
+    "area": 20.0,
+    "status": "VACANT",
+    "type": "KIOT",
+    "residentName": ""
+  },
+  {
+    "id": 2,
+    "apartmentNumber": "A0002",
+    "roomNumber": "102",
+    "floor": 1,
+    "area": 25.5,
+    "status": "RENT",
+    "type": "KIOT",
+    "residentName": "Nguyễn Văn An"
+  },
+  {
+    "id": 3,
+    "apartmentNumber": "A0003",
+    "roomNumber": "201",
+    "floor": 2,
+    "area": 45.0,
+    "status": "OCCUPIED",
+    "type": "STANDARD",
+    "residentName": "Trần Thị Bình, Lê Văn Cường"
+  },
+  {
+    "id": 4,
+    "apartmentNumber": "A0004",
+    "roomNumber": "202",
+    "floor": 2,
+    "area": 68.75,
+    "status": "VACANT",
+    "type": "STANDARD",
+    "residentName": ""
+  },
+  {
+    "id": 5,
+    "apartmentNumber": "A0005",
+    "roomNumber": "1501",
+    "floor": 15,
+    "area": 120.0,
+    "status": "VACANT",
+    "type": "PENHOUSE",
+    "residentName": ""
+  }
+]

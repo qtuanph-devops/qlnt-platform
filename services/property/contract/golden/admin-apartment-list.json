@@ -1,0 +1,62 @@
+[
+  {
+    "id": 1,
+    "apartmentNumber": "A0001",
+    "roomNumber": "101",
+    "floor": 1,
+    "area": 20.0,
+    "status": "VACANT",
+    "billIds": [],
+    "residentIds": [],
+    "type": "KIOT"
+  },
+  {
+    "id": 2,
+    "apartmentNumber": "A0002",
+    "roomNumber": "102",
+    "floor": 1,
+    "area": 25.5,
+    "status": "RENT",
+    "billIds": [],
+    "residentIds": [
+      101
+    ],
+    "type": "KIOT"
+  },
+  {
+    "id": 3,
+    "apartmentNumber": "A0003",
+    "roomNumber": "201",
+    "floor": 2,
+    "area": 45.0,
+    "status": "OCCUPIED",
+    "billIds": [],
+    "residentIds": [
+      102,
+      103
+    ],
+    "type": "STANDARD"
+  },
+  {
+    "id": 4,
+    "apartmentNumber": "A0004",
+    "roomNumber": "202",
+    "floor": 2,
+    "area": 68.75,
+    "status": "VACANT",
+    "billIds": [],
+    "residentIds": [],
+    "type": "STANDARD"
+  },
+  {
+    "id": 5,
+    "apartmentNumber": "A0005",
+    "roomNumber": "1501",
+    "floor": 15,
+    "area": 120.0,
+    "status": "VACANT",
+    "billIds": [],
+    "residentIds": [],
+    "type": "PENHOUSE"
+  }
+]

@@ -1,0 +1,895 @@
+openapi: 3.0.3
+info:
+  title: Property Service API
+  version: 1.0.0
+  description: |
+    Public API của Property service (Go/Gin), giữ tương thích path và JSON với
+    `services/core` (Java/Spring).
+
+    Nguồn hành vi: `services/core` commit `05ef573`. Đây là contract suy ra từ
+    code, **chưa capture runtime**. Các điểm đánh dấu "verify" trong
+    `docs/property-behavior.md` phải được kiểm tra lại khi chạy core thật.
+
+    Quy ước content type:
+    - GET `/api/apartments/list`, `/filter`, `/floors`: `application/json`.
+    - GET `/api/admin/apartment-list`, `/edit-apartment/{id}`,
+      `/residents/{apartmentId}`: `application/json`.
+    - POST `/add-apartment`, `/edit-apartment`: `text/plain`.
+    - POST `/batch-update-status`: `application/json` khi thành công,
+      `text/plain` khi lỗi 400.
+    - DELETE: `204`, không có body.
+    - Lỗi runtime của core: `500 text/plain` với tiền tố
+      `Runtime Exception occurred: ` (`GlobalExceptionHandler`).
+    - Lỗi framework mặc định của Spring: `application/json`
+      (`BasicErrorController`).
+
+    Các quy ước khác:
+    - Không có wrapper `{ "data": ... }`; các endpoint list trả thẳng JSON array.
+    - Enum viết hoa đúng như Java enum.
+    - `area` là số thực (`20.0`), không phải integer.
+
+    Internal API (không expose qua ingress) nằm ở `api/internal-openapi.yaml`.
+servers:
+  - url: http://localhost:8080
+    description: Property service local (PORT mặc định 8080)
+tags:
+  - name: Apartments
+    description: Danh sách và lọc căn hộ cho người dùng đã đăng nhập
+  - name: Admin Apartments
+    description: Quản trị căn hộ; yêu cầu authority ROLE_ADMIN
+security:
+  - bearerAuth: []
+paths:
+  /api/apartments/list:
+    get:
+      tags:
+        - Apartments
+      operationId: listApartments
+      summary: Lấy toàn bộ căn hộ
+      description: |
+        Core: `ApartmentAPIController#getAllApartments`.
+
+        Trả về toàn bộ apartment, không phân trang, không sắp xếp tường minh.
+        `residentName` là tên các resident của căn hộ, join bằng `", "`; rỗng
+        `""` nếu không có resident.
+
+        Auth: bất kỳ user đã xác thực (rule `anyRequest().authenticated()`).
+      x-core-source: services/core/src/main/java/com/example/demo/controller/ApartmentAPIController.java#L34-L40
+      responses:
+        '200':
+          description: Danh sách căn hộ
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/ApartmentListItem'
+              example:
+                - id: 1
+                  apartmentNumber: A0001
+                  roomNumber: '101'
+                  floor: 1
+                  area: 20.0
+                  status: VACANT
+                  type: KIOT
+                  residentName: ''
+                - id: 2
+                  apartmentNumber: A0002
+                  roomNumber: '102'
+                  floor: 1
+                  area: 25.5
+                  status: RENT
+                  type: KIOT
+                  residentName: Nguyễn Văn An
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/CoreRuntimeError'
+
+  /api/apartments/filter:
+    get:
+      tags:
+        - Apartments
+      operationId: filterApartments
+      summary: Lọc căn hộ
+      description: |
+        Core: `ApartmentAPIController#filterApartments`.
+
+        `floors`, `status`, `type` nhận nhiều giá trị phân tách bằng `|`
+        (ví dụ `1|2|3`, `VACANT|RENT`). Giá trị không hợp lệ bị bỏ qua im lặng.
+
+        `filterLogic=AND` (mặc định): tất cả điều kiện phải cùng đúng.
+        `filterLogic=OR`: hợp của các điều kiện. Lưu ý OR không ràng buộc
+        `minArea`/`maxArea` thành một khoảng; chúng là hai điều kiện độc lập.
+
+        `status`/`type` so khớp enum **case-sensitive**. `apartmentNumber` và
+        `roomNumber` so khớp substring, không phân biệt hoa thường.
+
+        Không có `ORDER BY`; thứ tự do database quyết định. Với OR, core dùng
+        `HashSet` nên thứ tự càng không đảm bảo.
+      x-core-source: services/core/src/main/java/com/example/demo/controller/ApartmentAPIController.java#L42-L94
+      parameters:
+        - name: apartmentNumber
+          in: query
+          required: false
+          description: Substring của apartment number, không phân biệt hoa thường.
+          schema:
+            type: string
+          example: A000
+        - name: roomNumber
+          in: query
+          required: false
+          description: Substring của room number, không phân biệt hoa thường.
+          schema:
+            type: string
+        - name: floors
+          in: query
+          required: false
+          description: |
+            Danh sách tầng, phân tách bằng `|`. Tên param là `floors` (không phải
+            `floor`). Giá trị không phải số bị bỏ qua.
+          schema:
+            type: string
+          example: 1|2
+        - name: minArea
+          in: query
+          required: false
+          description: Diện tích tối thiểu (`area >= minArea`). Non-numeric bị lỗi conversion.
+          schema:
+            type: number
+            format: double
+          example: 20
+        - name: maxArea
+          in: query
+          required: false
+          description: Diện tích tối đa (`area <= maxArea`). Non-numeric bị lỗi conversion.
+          schema:
+            type: number
+            format: double
+        - name: status
+          in: query
+          required: false
+          description: |
+            Danh sách `ApartmentStatus`, phân tách bằng `|`, case-sensitive.
+            Giá trị sai bị bỏ qua; nếu tất cả sai thì không lọc theo status.
+          schema:
+            type: string
+          example: VACANT|RENT
+        - name: type
+          in: query
+          required: false
+          description: |
+            Danh sách `ApartmentType`, phân tách bằng `|`, case-sensitive.
+            Giá trị sai bị bỏ qua; nếu tất cả sai thì không lọc theo type.
+          schema:
+            type: string
+          example: KIOT|STANDARD
+        - name: filterLogic
+          in: query
+          required: false
+          description: |
+            `AND` (mặc định) hoặc `OR`. So sánh không phân biệt hoa thường; mọi
+            giá trị khác `OR` đều được xử lý như `AND`.
+          schema:
+            type: string
+            enum:
+              - AND
+              - OR
+            default: AND
+      responses:
+        '200':
+          description: Danh sách căn hộ khớp filter
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/ApartmentListItem'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/CoreRuntimeError'
+
+  /api/apartments/floors:
+    get:
+      tags:
+        - Apartments
+      operationId: listApartmentFloors
+      summary: Danh sách tầng đang có căn hộ
+      description: |
+        Core: `ApartmentAPIController#getAvailableFloors`.
+
+        Lấy `floor` của tất cả apartment, `distinct`, sắp xếp tăng dần. Không lọc
+        theo status. Trả `[]` nếu chưa có apartment.
+
+        Nếu có apartment với `floor = null`, core ném NPE khi `.sorted()` → 500.
+      x-core-source: services/core/src/main/java/com/example/demo/controller/ApartmentAPIController.java#L174-L181
+      responses:
+        '200':
+          description: Danh sách tầng tăng dần
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: integer
+                  format: int32
+              example:
+                - 1
+                - 2
+                - 15
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/CoreRuntimeError'
+
+  /api/apartments/batch-update-status:
+    post:
+      tags:
+        - Apartments
+      operationId: batchUpdateApartmentStatus
+      summary: Cập nhật trạng thái nhiều căn hộ
+      description: |
+        Core: `ApartmentAPIController#batchUpdateStatus`.
+
+        Chỉ cập nhật các apartment tìm thấy theo `ids`; ID không tồn tại bị bỏ
+        qua. `updatedCount` là số apartment thực tế được cập nhật, không phải số
+        ID gửi lên.
+
+        Không kiểm tra occupancy: có thể set `OCCUPIED` cho căn hộ không có cư
+        dân, hoặc `VACANT` cho căn hộ còn cư dân.
+
+        Auth: core có `@PreAuthorize("hasAuthority('ROLE_ADMIN')")` nhưng **không
+        có `@EnableMethodSecurity`**, nên trên core thực tế annotation này không
+        được enforce; endpoint chỉ còn yêu cầu authenticated. `[VERIFY]`
+
+        `[DECISION]` Property chọn enforce `ROLE_ADMIN` cho endpoint này theo
+        đúng ý định thiết kế. Đây là **deviation có chủ đích** so với core; cần
+        test riêng: ROLE_USER → 403, ROLE_ADMIN → 200. Ghi deviation này vào
+        `docs/property-behavior.md` và contract test của property.
+      x-core-source: services/core/src/main/java/com/example/demo/controller/ApartmentAPIController.java#L183-L221
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BatchUpdateStatusRequest'
+            example:
+              ids:
+                - 1
+                - 2
+              status: RENT
+      responses:
+        '200':
+          description: Cập nhật thành công
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BatchUpdateStatusResponse'
+              example:
+                success: true
+                message: Đã cập nhật trạng thái cho 2 căn hộ
+                updatedCount: 2
+        '400':
+          description: |
+            Lỗi validate/exception trong handler. Body là plain string, ví dụ
+            `Danh sách ID căn hộ không được trống`, `Trạng thái không được trống`,
+            `Trạng thái không hợp lệ`, hoặc `Lỗi khi cập nhật trạng thái: ...`.
+          content:
+            text/plain:
+              schema:
+                type: string
+              example: Trạng thái không hợp lệ
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /api/admin/apartment-list:
+    get:
+      tags:
+        - Admin Apartments
+      operationId: adminListApartments
+      summary: Danh sách căn hộ (admin)
+      description: |
+        Core: `AdminListApartmentController#getAllApartments`.
+
+        Trả về raw `Apartment` entity, gồm cả `billIds` và `residentIds`. Không
+        có wrapper. Yêu cầu authority `ROLE_ADMIN` qua rule `/api/admin/**`.
+
+        `billIds` thuộc billing; property v1 không sở hữu dữ liệu này. Để giữ
+        shape, property nên trả `[]` (hoặc gọi billing nếu cần dữ liệu thật).
+      x-core-source: services/core/src/main/java/com/example/demo/controller/AdminListApartmentController.java#L27-L32
+      responses:
+        '200':
+          description: Danh sách apartment entity
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/ApartmentAdmin'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /api/admin/apartment-list/add-apartment:
+    post:
+      tags:
+        - Admin Apartments
+      operationId: adminAddApartment
+      summary: Tạo căn hộ
+      description: |
+        Core: `AdminListApartmentController#addApartment`.
+
+        Body là `ApartmentDTO` nhưng core **không có `@Valid`**, nên các
+        annotation `@NotBlank`/`@NotNull`/`@Min`/`@UniqueNumber` không chạy.
+        Không có validate tầng application; lỗi DB (unique, not-null) nổi lên
+        thành 500.
+
+        `status` trong body bị bỏ qua. Entity mới luôn nhận default `VACANT`.
+        `type` được lưu nếu có, có thể null.
+
+        Response là plain text, không phải JSON.
+      x-core-source: services/core/src/main/java/com/example/demo/controller/AdminListApartmentController.java#L35-L39
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ApartmentCreateRequest'
+            example:
+              apartmentNumber: A0006
+              roomNumber: '103'
+              floor: 1
+              area: 30.5
+              status: RENT
+              type: KIOT
+      responses:
+        '201':
+          description: Tạo thành công
+          content:
+            text/plain:
+              schema:
+                type: string
+              example: Apartment created successfully
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/CoreRuntimeError'
+
+  /api/admin/apartment-list/residents/{apartmentId}:
+    get:
+      tags:
+        - Admin Apartments
+      operationId: adminListApartmentResidents
+      summary: Danh sách cư dân của căn hộ
+      description: |
+        Core: `AdminListApartmentController#getResidentsByApartment`.
+
+        Trả về `Set<Resident>` dưới dạng JSON array; thứ tự không đảm bảo. Mỗi
+        resident có `apartmentNumbers` là array (không phải string join).
+
+        Nếu apartment không tồn tại: **404 với body `[]`** (empty set), không
+        phải error object. Nếu apartment tồn tại nhưng không có cư dân: 200 `[]`.
+      x-core-source: services/core/src/main/java/com/example/demo/controller/AdminListApartmentController.java#L41-L51
+      parameters:
+        - name: apartmentId
+          in: path
+          required: true
+          schema:
+            type: integer
+            format: int64
+          example: 3
+      responses:
+        '200':
+          description: Danh sách resident của căn hộ
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/ResidentView'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          description: Không tìm thấy apartment; body là JSON array rỗng
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/ResidentView'
+              example: []
+        '500':
+          $ref: '#/components/responses/CoreRuntimeError'
+
+  /api/admin/apartment-list/edit-apartment/{id}:
+    get:
+      tags:
+        - Admin Apartments
+      operationId: adminGetApartmentForEdit
+      summary: Lấy căn hộ để sửa
+      description: |
+        Core: `AdminListApartmentController#getApartmentById`.
+
+        Trả raw `Apartment` entity. Không tìm thấy: 404 với body rỗng
+        (`ResponseEntity.build()`), không phải `[]` và không phải JSON.
+      x-core-source: services/core/src/main/java/com/example/demo/controller/AdminListApartmentController.java#L53-L58
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+            format: int64
+          example: 3
+      responses:
+        '200':
+          description: Apartment entity
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApartmentAdmin'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          description: Không tìm thấy apartment; response không có body
+        '500':
+          $ref: '#/components/responses/CoreRuntimeError'
+
+  /api/admin/apartment-list/edit-apartment:
+    post:
+      tags:
+        - Admin Apartments
+      operationId: adminUpdateApartment
+      summary: Cập nhật căn hộ
+      description: |
+        Core: `AdminListApartmentController#updateApartment`.
+
+        Body là raw `Apartment` entity, nhưng service tìm apartment theo
+        **`apartmentNumber`**, không theo `id`. `id` trong body bị bỏ qua.
+
+        Chỉ các field sau được cập nhật: `roomNumber`, `floor`, `area`,
+        `status`. `type`, `apartmentNumber`, `billIds`, `residentIds` bị bỏ qua.
+
+        Nếu `apartmentNumber` không tìm thấy, core gọi method trên null → NPE →
+        500. Không có status transition rule; có thể set status tùy ý.
+
+        Response là plain text, không phải JSON.
+      x-core-source: services/core/src/main/java/com/example/demo/controller/AdminListApartmentController.java#L60-L73
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ApartmentUpdateRequest'
+            example:
+              id: 3
+              apartmentNumber: A0003
+              roomNumber: '201'
+              floor: 2
+              area: 45.0
+              status: OCCUPIED
+              type: STANDARD
+      responses:
+        '200':
+          description: Cập nhật thành công
+          content:
+            text/plain:
+              schema:
+                type: string
+              example: Apartment updated successfully
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/CoreRuntimeError'
+
+  /api/admin/apartment-list/delete/{id}:
+    delete:
+      tags:
+        - Admin Apartments
+      operationId: adminDeleteApartment
+      summary: Xóa căn hộ
+      description: |
+        Core: `AdminListApartmentController#deleteApartment`.
+
+        Gọi `ApartmentRepository.deleteById(id)`. Với Spring Data JPA 3.4.5,
+        `deleteById` là `findById(id).ifPresent(delete)` nên ID không tồn tại
+        vẫn trả 204 (cần verify). Core xóa các dòng element collection
+        `apartment_bills` và `apartment_residents`, nhưng không cập nhật
+        `Resident.apartmentNumbers` và không xóa bill.
+
+        Property phải xử lý occupancy rows trước khi xóa apartment để tránh lỗi
+        FK; public response vẫn giữ 204.
+      x-core-source: services/core/src/main/java/com/example/demo/controller/AdminListApartmentController.java#L75-L79
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+            format: int64
+          example: 3
+      responses:
+        '204':
+          description: Đã xóa (hoặc không tìm thấy, tùy hành vi deleteById của core)
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/CoreRuntimeError'
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: |
+        JWT HS256 dùng chung `APP_JWT_SECRET` với core. Claim `role` phải là
+        `ROLE_ADMIN` hoặc `ROLE_USER`; core dùng thẳng claim làm authority.
+  responses:
+    Unauthorized:
+      description: |
+        Thiếu JWT hoặc JWT không hợp lệ. Core không cấu hình
+        AuthenticationEntryPoint nên thực tế thường trả **403 với body rỗng**;
+        401 ở đây là mã chuẩn của OpenAPI, cần verify trên core.
+    Forbidden:
+      description: |
+        Đã xác thực nhưng không đủ quyền (ví dụ ROLE_USER gọi `/api/admin/**`),
+        hoặc token thiếu/sai. Core trả 403 với body rỗng.
+    CoreRuntimeError:
+      description: |
+        Lỗi runtime chưa được xử lý, bị `GlobalExceptionHandler` bắt và trả
+        plain text với tiền tố `Runtime Exception occurred: `. Đây là hành vi
+        của core, không phải Problem Details.
+      content:
+        text/plain:
+          schema:
+            type: string
+          example: 'Runtime Exception occurred: Resident not found'
+  schemas:
+    ApartmentStatus:
+      type: string
+      description: Trạng thái căn hộ, đúng thứ tự/threshold của Java enum.
+      enum:
+        - OCCUPIED
+        - VACANT
+        - RENT
+    ApartmentType:
+      type: string
+      description: Loại căn hộ. Lưu ý chính tả `PENHOUSE` (không phải PENTHOUSE).
+      enum:
+        - KIOT
+        - STANDARD
+        - PENHOUSE
+    ResidentRole:
+      type: string
+      enum:
+        - ADMIN
+        - RESIDENT
+    ResidentStatus:
+      type: string
+      enum:
+        - THUONGTRU
+        - TAMTRU
+        - TAMVANG
+    ApartmentListItem:
+      type: object
+      description: |
+        DTO của `GET /api/apartments/list` và `/filter`; không phải raw entity.
+        Không có `billIds`/`residentIds`.
+      required:
+        - id
+        - apartmentNumber
+        - roomNumber
+        - status
+        - type
+        - residentName
+      properties:
+        id:
+          type: integer
+          format: int64
+          example: 3
+        apartmentNumber:
+          type: string
+          example: A0003
+        roomNumber:
+          type: string
+          description: Chuỗi tự do, không phải số.
+          example: '201'
+        floor:
+          type: integer
+          format: int32
+          nullable: true
+          example: 2
+        area:
+          type: number
+          format: double
+          nullable: true
+          description: |
+            Java `Double`. Core serialize giá trị nguyên thành `20.0`; Go
+            `encoding/json` sẽ serialize `float64(20)` thành `20`. Property phải
+            giữ định dạng có `.0` nếu contract test so sánh lexical.
+          example: 45.0
+        status:
+          $ref: '#/components/schemas/ApartmentStatus'
+        type:
+          description: |
+            Luôn có giá trị khi response 200: core gọi `getType().name()`, nên
+            type null sẽ làm endpoint 500 chứ không trả `null`.
+          allOf:
+            - $ref: '#/components/schemas/ApartmentType'
+        residentName:
+          type: string
+          description: |
+            Tên các resident đang gắn với căn hộ, join bằng `", "`. Luôn là
+            string; `""` khi không có resident.
+          example: Trần Thị Bình, Lê Văn Cường
+    ApartmentAdmin:
+      type: object
+      description: |
+        Raw `Apartment` entity của core. Dùng cho `/api/admin/apartment-list`
+        và `/edit-apartment/{id}`.
+      required:
+        - id
+        - apartmentNumber
+        - roomNumber
+        - status
+      properties:
+        id:
+          type: integer
+          format: int64
+        apartmentNumber:
+          type: string
+        roomNumber:
+          type: string
+        floor:
+          type: integer
+          format: int32
+          nullable: true
+        area:
+          type: number
+          format: double
+          nullable: true
+        status:
+          nullable: true
+          description: |
+            Raw entity nên có thể null nếu DB null (migration cho phép). Public
+            list/filter sẽ 500 nếu gặp status null vì gọi `.name()`.
+          allOf:
+            - $ref: '#/components/schemas/ApartmentStatus'
+        billIds:
+          type: array
+          nullable: true
+          description: |
+            Tập bill ID (element collection). Thuộc billing; property v1 có thể
+            trả `[]` để giữ shape. Core trả `[]` với apartment đọc từ DB không
+            có bill.
+          items:
+            type: integer
+            format: int64
+        residentIds:
+          type: array
+          nullable: true
+          description: |
+            Tập resident ID đang active. Thứ tự không đảm bảo. Go phải trả `[]`
+            thay vì `null` khi không có cư dân để khớp core.
+          items:
+            type: integer
+            format: int64
+        type:
+          nullable: true
+          allOf:
+            - $ref: '#/components/schemas/ApartmentType'
+    ResidentView:
+      type: object
+      description: |
+        Raw `Resident` entity của core, dùng cho endpoint residents của admin.
+        `apartmentNumbers` là array string, không phải string đã join.
+      required:
+        - id
+        - fullName
+        - email
+        - apartmentNumbers
+        - role
+      properties:
+        id:
+          type: integer
+          format: int64
+          example: 102
+        fullName:
+          type: string
+          example: Trần Thị Bình
+        email:
+          type: string
+          format: email
+          example: binh.tran@example.com
+        phone:
+          type: string
+          nullable: true
+          example: '0901000002'
+        age:
+          type: integer
+          format: int64
+          nullable: true
+          description: Java `Long`.
+          example: 29
+        gender:
+          type: string
+          nullable: true
+          description: Chuỗi tự do (core không dùng enum).
+          example: FEMALE
+        apartmentNumbers:
+          type: array
+          description: |
+            Các apartment number của resident. Core trả array; frontend gọi
+            `.join(", ")`. Property phải trả `[]`, không phải `null` hay string.
+          items:
+            type: string
+          example:
+            - A0003
+        role:
+          allOf:
+            - $ref: '#/components/schemas/ResidentRole'
+          description: Default `RESIDENT` trong entity core.
+        status:
+          nullable: true
+          allOf:
+            - $ref: '#/components/schemas/ResidentStatus'
+    BatchUpdateStatusRequest:
+      type: object
+      required:
+        - ids
+        - status
+      properties:
+        ids:
+          type: array
+          description: |
+            Danh sách apartment ID. Core đọc bằng `Map<String,Object>` và cast
+            unchecked sang `List<Long>`; Jackson thực tế tạo `Integer` cho số
+            nhỏ. Cần verify hành vi Hibernate trên core.
+          items:
+            type: integer
+            format: int64
+          example:
+            - 1
+            - 2
+        status:
+          $ref: '#/components/schemas/ApartmentStatus'
+    BatchUpdateStatusResponse:
+      type: object
+      required:
+        - success
+        - message
+        - updatedCount
+      properties:
+        success:
+          type: boolean
+          example: true
+        message:
+          type: string
+          example: Đã cập nhật trạng thái cho 2 căn hộ
+        updatedCount:
+          type: integer
+          format: int32
+          description: Số apartment thực tế tìm thấy và cập nhật.
+          example: 2
+    ApartmentCreateRequest:
+      type: object
+      description: |
+        `ApartmentDTO` của core. Không có `@Valid` nên các ràng buộc không chạy.
+        `status` được deserialize nhưng service bỏ qua; apartment mới luôn
+        `VACANT`. `id`, `billIds`, `residentIds` là unknown field và bị Jackson
+        bỏ qua (frontend có gửi `id: 0`).
+      required:
+        - apartmentNumber
+        - roomNumber
+      properties:
+        apartmentNumber:
+          type: string
+          example: A0006
+        roomNumber:
+          type: string
+          example: '103'
+        floor:
+          type: integer
+          format: int32
+          example: 1
+        area:
+          type: number
+          format: double
+          example: 30.5
+        status:
+          description: Bị bỏ qua khi tạo; entity dùng default VACANT.
+          allOf:
+            - $ref: '#/components/schemas/ApartmentStatus'
+        type:
+          nullable: true
+          allOf:
+            - $ref: '#/components/schemas/ApartmentType'
+    ApartmentUpdateRequest:
+      type: object
+      description: |
+        Body là raw `Apartment` entity. `apartmentNumber` là khóa tra cứu.
+        Service chỉ cập nhật `roomNumber`, `floor`, `area`, `status`.
+      required:
+        - apartmentNumber
+      properties:
+        id:
+          type: integer
+          format: int64
+          description: Bị bỏ qua; service không tìm theo id.
+        apartmentNumber:
+          type: string
+          description: Khóa tra cứu; nếu không tồn tại core NPE → 500.
+          example: A0003
+        roomNumber:
+          type: string
+          example: '201'
+        floor:
+          type: integer
+          format: int32
+          example: 2
+        area:
+          type: number
+          format: double
+          example: 45.0
+        status:
+          $ref: '#/components/schemas/ApartmentStatus'
+        type:
+          nullable: true
+          description: Bị bỏ qua khi update.
+          allOf:
+            - $ref: '#/components/schemas/ApartmentType'
+        billIds:
+          type: array
+          nullable: true
+          description: Bị bỏ qua khi update.
+          items:
+            type: integer
+            format: int64
+        residentIds:
+          type: array
+          nullable: true
+          description: Bị bỏ qua khi update.
+          items:
+            type: integer
+            format: int64
+    ErrorResponse:
+      type: object
+      description: |
+        JSON lỗi mặc định của Spring Boot cho các lỗi framework không bị
+        `GlobalExceptionHandler` bắt (ví dụ route không tồn tại). Không dùng cho
+        lỗi runtime của property endpoints — các lỗi đó là `text/plain`.
+      properties:
+        timestamp:
+          type: string
+          format: date-time
+        status:
+          type: integer
+        error:
+          type: string
+        path:
+          type: string
+        message:
+          type: string
+          nullable: true
+      additionalProperties: true
