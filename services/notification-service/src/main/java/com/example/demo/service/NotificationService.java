@@ -14,18 +14,9 @@ public class NotificationService {
     @Autowired
     private NotificationRepository notificationRepository;
 
-    @Autowired
-    private ResidentRepository residentRepository;
-    
-    @Autowired
-    private UserRepository userRepository;
-
     public void createNotification(Long residentId, String message, String linkHeader, String linkAPI) {
-        Resident resident = residentRepository.findById(residentId)
-                .orElseThrow(() -> new RuntimeException("Resident not found with id: " + residentId));
-
         Notification notification = new Notification();
-        notification.setResident(resident);
+        notification.setResidentId(residentId);
         notification.setMessage(message);
         notification.setRead(false);
         notification.setLinkHeader(linkHeader);
@@ -35,28 +26,23 @@ public class NotificationService {
         notificationRepository.save(notification);
     }
 
-    public List<Notification> getResidentNotifications(Resident resident) {
-        return notificationRepository.findByResidentOrderByCreatedAtDesc(resident);
+    public List<Notification> getResidentNotifications(Long residentId) {
+        return notificationRepository.findByResidentIdOrderByCreatedAtDesc(residentId);
     }
 
-    public int getUnreadCount(Resident resident) {
-        return notificationRepository.countByResidentAndReadFalse(resident);
+    public int getUnreadCount(Long residentId) {
+        return notificationRepository.countByResidentIdAndReadFalse(residentId);
     }
 
-    public void markAllAsRead(Resident resident) {
-        notificationRepository.markAllAsRead(resident);
+    public void markAllAsRead(Long residentId) {
+        notificationRepository.markAllAsRead(residentId);
     }
     
-    public boolean sendNotificationToUser(Long userId, String message) {
+    public boolean sendNotificationToUser(Long residentId, String message) {
         try {
-            User user = userRepository.findById(userId)
-                .orElseThrow(() -> new RuntimeException("User not found with id: " + userId));
-            
-            Long residentId = user.getResidentId();
             if (residentId == null) {
                 return false;
             }
-            
             createNotification(residentId, message, null, null);
             return true;
         } catch (Exception e) {
@@ -65,8 +51,8 @@ public class NotificationService {
         }
     }
 
-    public List<Notification> findByResidentAndReadFalse(Resident resident) {
-        return notificationRepository.findByResidentAndReadFalse(resident);
+    public List<Notification> findByResidentAndReadFalse(Long residentId) {
+        return notificationRepository.findByResidentIdAndReadFalse(residentId);
     }
 
     public void saveAll(List<Notification> unreadNotifications) {

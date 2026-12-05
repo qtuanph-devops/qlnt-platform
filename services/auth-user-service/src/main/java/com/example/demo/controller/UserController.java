@@ -23,18 +23,15 @@ public class UserController {
     @Autowired
     private UserService userService;
 
-    @Autowired
-    private ResidentService residentService;
-
     @GetMapping("/home")
     public Map<String, Object> home(Principal principal) {
         String username = principal.getName();
         User user = userService.findByName(username);
-        Resident resident = residentService.findById(user.getResidentId());
+        // Resident details enriched by orchestrator-service
 
         Map<String, Object> response = new HashMap<>();
         response.put("username", user.getName());
-        response.put("resident", resident);
+        response.put("residentId", user.getResidentId());
 
         return response;
     }

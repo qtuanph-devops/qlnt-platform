@@ -5,10 +5,12 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.client.RestClient;
 
+import java.util.Collections;
+import java.util.HashMap;
 import java.util.Map;
 
 @RestController
-@RequestMapping("/api/orchestrator/apartments")
+@CrossOrigin
 public class ApartmentDetailOrchestratorController {
 
     private final RestClient restClient;
@@ -25,23 +27,31 @@ public class ApartmentDetailOrchestratorController {
     }
 
     /**
-     * Aggregates apartment details and its bills for the user apartment detail view.
+     * Matches legacy GET /api/user/apartment-detail?apartmentNumber=...
+     * Aggregates apartment, residents (from apartment-service), and bills (from billing-service).
      */
-    @GetMapping("/{apartmentNumber}/detail")
-    public ResponseEntity<?> getApartmentDetailWithBills(@PathVariable String apartmentNumber) {
-        Object apartment = restClient.get()
-                .uri(apartmentServiceUrl + "/api/apartments/" + apartmentNumber)
+    @GetMapping({"/api/user/apartment-detail", "/api/orchestrator/apartments/{apartmentNumber}/detail"})
+    @SuppressWarnings("unchecked")
+    public ResponseEntity<?> getApartmentDetailWithBills(
+            @RequestParam(value = "apartmentNumber", required = false) String queryApartmentNumber,
+            @PathVariable(value = "apartmentNumber", required = false) String pathApartmentNumber) {
+
+        String apartmentNumber = queryApartmentNumber != null ? queryApartmentNumber : pathApartmentNumber;
+        Map<String, Object> detail = restClient.get()
+                .uri(apartmentServiceUrl + "/api/user/apartment-detail?apartmentNumber=" + apartmentNumber)
                 .retrieve()
-                .body(Object.class);
+                .body(Map.class);
 
         Object bills = restClient.get()
                 .uri(billingServiceUrl + "/api/bills/apartment/" + apartmentNumber)
                 .retrieve()
                 .body(Object.class);
 
-        return ResponseEntity.ok(Map.of(
-                "apartment", apartment != null ? apartment : Map.of(),
-                "bills", bills != null ? bills : java.util.List.of()
-        ));
+        Map<String, Object> response = new HashMap<>();
+        response.put("apartment", detail != null ? detail.getOrDefault("apartment", Map.of()) : Map.of());
+        response.put("residents", detail != null ? detail.getOrDefault("residents", Collections.emptySet()) : Collections.emptySet());
+        response.put("bills", bills != null ? bills : Collections.emptySet());
+
+        return ResponseEntity.ok(response);
     }
 }

@@ -9,13 +9,13 @@ import org.springframework.data.repository.query.Param;
 import java.util.List;
 
 public interface NotificationRepository extends JpaRepository<Notification, Long> {
-    List<Notification> findByResidentOrderByCreatedAtDesc(Resident resident);
-    int countByResidentAndReadFalse(Resident resident);
+    List<Notification> findByResidentIdOrderByCreatedAtDesc(Long residentId);
+    int countByResidentIdAndReadFalse(Long residentId);
 
     @Modifying
-    @Query("UPDATE Notification n SET n.read = true WHERE n.resident = :resident AND n.read = false")
-    void markAllAsRead(@Param("resident") Resident resident);
+    @Query("UPDATE Notification n SET n.read = true WHERE n.residentId = :residentId AND n.read = false")
+    void markAllAsRead(@Param("residentId") Long residentId);
 
-    List<Notification> findByResidentAndReadFalse(Resident resident);
+    List<Notification> findByResidentIdAndReadFalse(Long residentId);
 
 }

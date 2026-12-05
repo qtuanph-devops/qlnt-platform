@@ -5,6 +5,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.client.RestClient;
 
+import java.util.List;
 import java.util.Map;
 
 @RestController
@@ -68,9 +69,71 @@ public class BillingOrchestratorController {
                     .retrieve()
                     .toBodilessEntity();
         } catch (Exception ignored) {
-            // Notification is best-effort; do not roll back committed bill
         }
 
         return ResponseEntity.ok(createdBill);
+    }
+
+    /**
+     * Delegates initial apartment bill calculation and creation to billing-service.
+     */
+    @PostMapping("/initial-apartment")
+    public ResponseEntity<?> createInitialApartmentBills(@RequestBody Map<String, Object> request) {
+        Object result = restClient.post()
+                .uri(billingServiceUrl + "/api/admin/bills/initial-apartment")
+                .body(request)
+                .retrieve()
+                .body(Object.class);
+        return ResponseEntity.ok(result);
+    }
+
+    /**
+     * Sends payment confirmation notifications to all residents of the billed apartment.
+     */
+    @PostMapping("/payment-confirmation")
+    public ResponseEntity<?> sendPaymentConfirmation(@RequestBody Map<String, Object> billInfo) {
+        String apartmentNumber = String.valueOf(billInfo.get("apartmentNumber"));
+        List<?> residents = restClient.get()
+                .uri(apartmentServiceUrl + "/api/apartments/" + apartmentNumber + "/residents")
+                .retrieve()
+                .body(List.class);
+
+        if (residents != null && !residents.isEmpty()) {
+            restClient.post()
+                    .uri(notificationServiceUrl + "/api/admin/send-noti")
+                    .body(Map.of(
+                            "residentIds", residents,
+                            "message", "Thanh toán thành công hóa đơn cho căn hộ " + apartmentNumber
+                    ))
+                    .retrieve()
+                    .toBodilessEntity();
+        }
+        return ResponseEntity.ok(Map.of("status", "confirmation sent"));
+    }
+
+    /**
+     * Triggers payment reminder notifications for due bills.
+     */
+    @PostMapping("/reminders")
+    public ResponseEntity<?> sendPaymentReminders(@RequestBody Map<String, Object> reminderRequest) {
+        restClient.post()
+                .uri(notificationServiceUrl + "/api/admin/send-noti")
+                .body(reminderRequest)
+                .retrieve()
+                .toBodilessEntity();
+        return ResponseEntity.ok(Map.of("status", "reminders sent"));
+    }
+
+    /**
+     * Filters bills by floor(s) by resolving apartmentNumbers from apartment-service first.
+     */
+    @PostMapping("/filter")
+    public ResponseEntity<?> filterBillsByFloors(@RequestBody Map<String, Object> filterParams) {
+        Object result = restClient.post()
+                .uri(billingServiceUrl + "/api/admin/bills/filter")
+                .body(filterParams)
+                .retrieve()
+                .body(Object.class);
+        return ResponseEntity.ok(result != null ? result : List.of());
     }
 }

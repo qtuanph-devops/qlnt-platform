@@ -24,8 +24,6 @@ public class ApartmentService {
     @Autowired
     private ApartmentRepository apartmentRepository;
     @Autowired
-    private BillService billService;
-    @Autowired
     private ApartmentFeeUnitService apartmentFeeUnitService;
     @Autowired
     private ResidentRepository residentRepository;
@@ -126,14 +124,7 @@ public class ApartmentService {
 
             apartmentRepository.save(apartment);
 
-            if (isFirstResident){
-                ApartmentFeeUnit apartmentFeeUnit = apartmentFeeUnitService.getFeeUnit();
-                if (apartment.getStatus() == ApartmentStatus.RENT) {
-                    billService.saveApartmentBill(apartment, "phí thuê căn hộ " + apartment.getApartmentNumber(), apartmentFeeUnit.getApartmentPricePerM2());
-                }
-                billService.saveApartmentBill(apartment, "phí dịch vụ căn hộ" + apartment.getApartmentNumber(), apartmentFeeUnit.getServiceFeePerM2());
-                billService.saveApartmentBill(apartment, "phí quản lý căn hộ" + apartment.getApartmentNumber(), 7000L);
-            }
+            // Initial apartment bills are triggered by orchestrator-service -> billing-service
         }
     }
     

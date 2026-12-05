@@ -23,15 +23,11 @@ public class ResidentController {
 //    private ResidentRepository residentRepository;
     
     @Autowired
-    private UserService userService;
-//    private UserRepository userRepository;
-
-    
-    @Autowired
     private ResidentService residentService;
     @Autowired
     private ApartmentService apartmentService;
 
+    // Đồng bộ/cập nhật dữ liệu cư dân vào căn hộ
     @PostMapping("/a5e324/update/apartment")
     public void updateApartment() {
         List<Resident> residents = residentService.findAll();
@@ -47,6 +43,7 @@ public class ResidentController {
         }
     }
 
+    // Lọc danh sách cư dân theo tiêu chí tìm kiếm
     @GetMapping("/filter")
     public List<Resident> filterResidents(
             @RequestParam(value = "fullName", required = false) String fullName,
@@ -97,6 +94,7 @@ public class ResidentController {
         return residentService.filterResidents(filterParams);
     }
     
+    // Lọc danh sách cư dân kèm căn hộ cho Admin
     @GetMapping("/admin/filter")
     public List<Map<String, Object>> adminFilterResidents(
             @RequestParam(value = "fullName", required = false) String fullName,
@@ -145,15 +143,6 @@ public class ResidentController {
         filterParams.put("filterLogic", filterLogic);
         
         List<Resident> residents = residentService.filterResidents(filterParams);
-        List<User> allUsers = userService.allUsers();
-        
-        Map<Long, User> userByResidentId = allUsers.stream()
-            .filter(u -> u.getResidentId() != null)
-            .collect(Collectors.toMap(
-                User::getResidentId,
-                u -> u,
-                (existing, replacement) -> existing
-            ));
         
         return residents.stream()
             .map(resident -> {
@@ -170,13 +159,7 @@ public class ResidentController {
                     String.join(", ", resident.getApartmentNumbers()) : "";
                 combinedInfo.put("apartmentNumbers", apartmentStr);
 
-                User user = userByResidentId.get(resident.getId());
-                if (user != null) {
-                    combinedInfo.put("userId", user.getId());
-                    combinedInfo.put("name", user.getName());
-                    combinedInfo.put("role", user.getRole());
-                    combinedInfo.put("activation", user.isActivation());
-                }
+                // User fields (userId, name, role, activation) are enriched by orchestrator-service
                 
                 return combinedInfo;
             })

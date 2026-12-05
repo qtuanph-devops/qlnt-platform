@@ -19,13 +19,7 @@ public class AdminNotificationController {
     private NotificationService notificationService;
 
     @Autowired
-    private ResidentService residentService;
-
-    @Autowired
     private ManualNotificationService manualNotificationService;
-
-    @Autowired
-    private UserService userService;
 
     // Gửi thông báo thủ công cho danh sách resident
     @PostMapping("/send-noti")
@@ -83,17 +77,8 @@ public class AdminNotificationController {
             return ResponseEntity.badRequest().body("Không có người dùng nào được chọn");
         }
 
-        List<Long> residentIds = new ArrayList<>();
+        List<Long> residentIds = new ArrayList<>(userIds);
         Map<Long, String> failedUsers = new HashMap<>();
-
-        for (Long userId : userIds) {
-            User user = userService.findById(userId);
-            if (user != null && user.getResidentId() != null) {
-                residentIds.add(user.getResidentId());
-            } else {
-                failedUsers.put(userId, user != null ? user.getName() : "User ID: " + userId);
-            }
-        }
 
         int successCount = 0;
         List<Long> successIds = new ArrayList<>();

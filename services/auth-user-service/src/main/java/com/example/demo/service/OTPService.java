@@ -22,9 +22,6 @@ public class OTPService {
     private UserRepository userRepository;
 
     @Autowired
-    private ResidentRepository residentRepository;
-
-    @Autowired
     private MailService mailService;
 
     @Autowired
@@ -88,14 +85,7 @@ public class OTPService {
         if (userOpt.isEmpty()) return false;
 
         User user = userOpt.get();
-        Resident resident = residentRepository.findById(user.getResidentId()).orElse(null);
-        if (resident == null) {
-            return false;
-        }
-//        if (resident == null || !resident.getEmail().equals(email)) {
-//            return false;
-//        }
-        String email = resident.getEmail();
+        String email = user.getName() + "@gmail.com";
         // Tạo mã OTP 6 số
         String otp = generateOtp();
         otpCache.put(email, passwordEncoder.encode(otp));

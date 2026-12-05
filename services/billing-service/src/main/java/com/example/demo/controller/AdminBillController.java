@@ -80,5 +80,23 @@ public class AdminBillController {
             return ResponseEntity.badRequest().body(e.getMessage());
         }
     }
-    
+
+    // Tạo 3 hóa đơn ban đầu (thuê, dịch vụ, quản lý) khi có cư dân đầu tiên vào căn hộ
+    @PostMapping("/initial-apartment")
+    public ResponseEntity<?> createInitialApartmentBills(@RequestBody java.util.Map<String, Object> request) {
+        String apartmentNumber = String.valueOf(request.get("apartmentNumber"));
+        String status = String.valueOf(request.getOrDefault("status", ""));
+        double area = Double.parseDouble(String.valueOf(request.getOrDefault("area", 0)));
+        long rentFeePerM2 = Long.parseLong(String.valueOf(request.getOrDefault("apartmentPricePerM2", 0)));
+        long serviceFeePerM2 = Long.parseLong(String.valueOf(request.getOrDefault("serviceFeePerM2", 0)));
+
+        if ("RENT".equalsIgnoreCase(status)) {
+            billService.saveApartmentBill(apartmentNumber, area, "phí thuê căn hộ ", rentFeePerM2);
+        }
+        billService.saveApartmentBill(apartmentNumber, area, "phí dịch vụ căn hộ ", serviceFeePerM2);
+        billService.saveApartmentBill(apartmentNumber, area, "phí quản lý căn hộ ", 7000L);
+
+        return ResponseEntity.ok(java.util.Map.of("status", "initial bills created", "apartmentNumber", apartmentNumber));
+    }
+
 }

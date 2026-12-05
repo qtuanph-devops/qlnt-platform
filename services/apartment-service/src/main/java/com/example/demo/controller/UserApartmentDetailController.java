@@ -19,9 +19,6 @@ public class UserApartmentDetailController {
 	private ApartmentService apartmentService;
 
 	@Autowired
-	private BillService billService;
-
-	@Autowired
 	private ResidentService residentService;
 
 	@GetMapping
@@ -32,16 +29,12 @@ public class UserApartmentDetailController {
 			return ResponseEntity.notFound().build();
 		}
 
-		// Lấy danh sách hóa đơn
-		Set<Bill> bills = billService.findByIdIn(apartment.getBillIds());
-
 		// Lấy danh sách cư dân
 		Set<Resident> residents = residentService.findByIdIn(apartment.getResidentIds());
 
 		// Đóng gói dữ liệu vào một Map để trả về JSON
 		Map<String, Object> response = new HashMap<>();
 		response.put("apartment", apartment);
-		response.put("bills", bills);
 		response.put("residents", residents);
 
 		return ResponseEntity.ok(response);

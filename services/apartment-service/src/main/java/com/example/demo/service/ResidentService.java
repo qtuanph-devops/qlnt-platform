@@ -22,8 +22,6 @@ public class ResidentService {
     @Autowired
     private ResidentRepository residentRepository;
 
-    @Autowired
-    private UserRepository userRepository;
     
     @Autowired
     private ApartmentRepository apartmentRepository;
@@ -139,17 +137,13 @@ public class ResidentService {
                 results.addAll(residentRepository.findByFloors(floors));
             }
             
-            if (role != null && !role.isEmpty()) {
-                results.addAll(residentRepository.findByUserRole(role));
-            }
+            // Role/Status filtering handled by orchestrator-service
 
             if (residentStatuses != null && !residentStatuses.isEmpty()) {
                 results.addAll(residentRepository.findByStatusIn(residentStatuses));
             }
 
-            if (status != null) {
-                results.addAll(residentRepository.findByUserStatus(status));
-            }
+            // Role/Status filtering handled by orchestrator-service
             
             return new ArrayList<>(results);
         } else {
@@ -197,35 +191,11 @@ public class ResidentService {
                     .collect(Collectors.toList());
             }
             
-            if (role != null && !role.isEmpty()) {
-                Map<Long, User> userByResidentId = userRepository.findByRole(role).stream()
-                    .filter(user -> user.getResidentId() != null)
-                    .collect(Collectors.toMap(
-                        User::getResidentId, 
-                        user -> user,
-                        (existing, replacement) -> existing
-                    ));
-                
-                result = result.stream()
-                    .filter(resident -> userByResidentId.containsKey(resident.getId()))
-                    .collect(Collectors.toList());
-            }
+            // Role/Status filtering handled by orchestrator-service
 
 
             
-            if (status != null) {
-                Map<Long, User> userByResidentId = userRepository.findByActivation(status).stream()
-                    .filter(user -> user.getResidentId() != null)
-                    .collect(Collectors.toMap(
-                        User::getResidentId, 
-                        user -> user,
-                        (existing, replacement) -> existing
-                    ));
-                
-                result = result.stream()
-                    .filter(resident -> userByResidentId.containsKey(resident.getId()))
-                    .collect(Collectors.toList());
-            }
+            // Role/Status filtering handled by orchestrator-service
 
             return result;
         }

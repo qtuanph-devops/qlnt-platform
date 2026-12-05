@@ -1,5 +1,7 @@
 package com.example.demo.service;
 
+import com.example.demo.dto.ResidentDTO;
+
 import com.example.demo.dto.ManualUserDTO;
 import com.example.demo.dto.UserDTO;
 import com.example.demo.entity.User;
@@ -20,11 +22,6 @@ public class UserService {
     @Autowired
     private UserRepository userRepository;
 
-    @Autowired
-    private ResidentRepository residentRepository;
-
-    @Autowired
-    private ApartmentService apartmentService;
 
     @Autowired
     private PasswordEncoder passwordEncoder;
@@ -32,38 +29,19 @@ public class UserService {
 
 
     public void addUser(UserDTO request) {
-        Resident resident = new Resident();
-        resident.setFullName(request.getFullName());
-        resident.setAge(request.getAge());
-        resident.setPhone(request.getPhone());
-        resident.setEmail(request.getEmail());
-        resident.setApartmentNumbers(request.getApartmentNumbers());
-        residentRepository.save(resident);
-
         User user = new User();
-        user.setResidentId(resident.getId()); // Lấy ID sau khi lưu
         user.setName(request.getName());
         user.setPassword(passwordEncoder.encode(request.getPassword()));
         userRepository.save(user);
     }
     public void addUser(ManualUserDTO request) {
-        Resident resident = new Resident();
-        resident.setFullName(request.getFullName());
-        resident.setAge(request.getAge());
-        resident.setPhone(request.getPhone());
-        resident.setEmail(request.getEmail());
-        resident.setApartmentNumbers(request.getApartmentNumbers());
-        resident.setStatus(request.getStatus());
-        residentRepository.save(resident);
-
         User user = new User();
-        user.setResidentId(resident.getId()); // Lấy ID sau khi lưu
         user.setName(request.getName());
         user.setPassword(passwordEncoder.encode(request.getPassword()));
         user.setRole(request.getRole());
         userRepository.save(user);
 
-        apartmentService.updateResident(resident);
+        // Apartment resident update handled by orchestrator-service
     }
 
     public User save(User user) {
@@ -104,13 +82,7 @@ public class UserService {
             User userUpdate = userOptional.get();
             userUpdate.setRole(user.getRole());
 
-            Resident resident = residentRepository.findById(userUpdate.getResidentId()).get();
-            apartmentService.deleteResident(resident);
-            resident.setApartmentNumbers(user.getApartmentNumbers());
-            apartmentService.updateResident(resident);
-
-            userRepository.save(userUpdate);
-            residentRepository.save(resident);
+            // Resident update handled by orchestrator-service
             return true;
         }
         return false;
@@ -121,11 +93,7 @@ public class UserService {
         Optional<User> userOptional = userRepository.findById(id);
         if (userOptional.isPresent()) {
             User user = userOptional.get();
-            Resident resident = residentRepository.findById(user.getResidentId()).orElse(null);
-            if (resident == null) {
-                return false;
-            }
-            apartmentService.deleteResident(resident);
+            // Resident deletion handled by orchestrator-service
             userRepository.delete(user);
             return true;
         }

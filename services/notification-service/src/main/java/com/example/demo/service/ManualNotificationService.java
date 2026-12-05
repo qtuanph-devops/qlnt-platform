@@ -12,8 +12,6 @@ import java.util.Set;
 
 @Service
 public class ManualNotificationService {
-    @Autowired
-    ResidentRepository residentRepository;
 
     private final ManualNotificationRepository manualNotificationRepository;
 
@@ -28,8 +26,7 @@ public class ManualNotificationService {
 
     public ManualNotification createManualNotification(List<Long> residentIds, String message) {
         ManualNotification manualNotification = new ManualNotification();
-        List<Resident> residents = residentRepository.findAllById(residentIds);
-        manualNotification.setResidents(residents);
+        manualNotification.setResidentIds(residentIds);
         manualNotification.setMessage(message);
         manualNotification.setCreatedAt(LocalDateTime.now());
 

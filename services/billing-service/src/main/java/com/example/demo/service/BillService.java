@@ -81,17 +81,7 @@ public class BillService {
                 results.addAll(billRepository.findByStatusIn(statuses));
             }
             
-            if (floors != null && !floors.isEmpty()) {
-                List<String> apartmentNumbersByFloors = apartmentRepository.findByFloorIn(floors).stream()
-                    .map(Apartment::getApartmentNumber)
-                    .collect(Collectors.toList());
-                
-                if (!apartmentNumbersByFloors.isEmpty()) {
-                    results.addAll(billRepository.findAll().stream()
-                        .filter(bill -> apartmentNumbersByFloors.contains(bill.getApartmentNumber()))
-                        .collect(Collectors.toList()));
-                }
-            }
+            // Floor filtering is handled by orchestrator-service
             
             return new ArrayList<>(results);
         } else {
@@ -145,19 +135,7 @@ public class BillService {
                 spec = spec == null ? statusSpec : spec.and(statusSpec);
             }
             
-            if (floors != null && !floors.isEmpty()) {
-                List<String> apartmentNumbersByFloors = apartmentRepository.findByFloorIn(floors).stream()
-                    .map(Apartment::getApartmentNumber)
-                    .collect(Collectors.toList());
-                
-                if (!apartmentNumbersByFloors.isEmpty()) {
-                    Specification<Bill> floorSpec = (root, query, cb) ->
-                        root.get("apartmentNumber").in(apartmentNumbersByFloors);
-                    spec = spec == null ? floorSpec : spec.and(floorSpec);
-                } else {
-                    return new ArrayList<>();
-                }
-            }
+            // Floor filtering is handled by orchestrator-service
             
             return spec == null ? billRepository.findAll() : billRepository.findAll(spec);
         }
@@ -189,18 +167,7 @@ public class BillService {
             billRepository.save(bill);
         }
         
-        sendBillNotification(bill);
-        
-        Apartment apartment = apartmentRepository.findByApartmentNumber(billDTO.getApartmentNumber());
-        if (apartment != null) {
-            Set<Long> billIds = apartment.getBillIds();
-            if (billIds == null) {
-                billIds = new HashSet<>();
-            }
-            billIds.add(bill.getId());
-            apartment.setBillIds(billIds);
-            apartmentRepository.save(apartment);
-        }
+        // Apartment billIds update & notification handled by orchestrator-service
     }
 
     // public void saveParkingBill(ParkingRental rental) {
@@ -254,19 +221,19 @@ public class BillService {
     //     }
     // }
 
-    public void saveApartmentBill(Apartment apartment, String message, Long fee) {
+    public void saveApartmentBill(String apartmentNumber, double area, String message, Long fee) {
         Bill bill = new Bill();
 
-        bill.setApartmentNumber(apartment.getApartmentNumber());
+        bill.setApartmentNumber(apartmentNumber);
         bill.setBillType(BillType.FIXED_COST);
 
         LocalDate thisday = LocalDate.now();
         LocalDate dueDate = thisday.plusDays(10);
         bill.setDueDate(dueDate);
 
-        bill.setDescription(message + apartment.getApartmentNumber());
+        bill.setDescription(message + apartmentNumber);
         bill.setStatus(BillStatus.UNPAID);
-        bill.setAmount((double) apartment.getArea() * fee);
+        bill.setAmount(area * fee);
         billRepository.save(bill);
 
         // Gán mã tham chiếu và tạo mã QR
@@ -283,18 +250,7 @@ public class BillService {
             billRepository.save(bill);
         }
 
-        sendBillNotification(bill);
-
-        // Gán bill vào căn hộ
-        if (apartment != null) {
-            Set<Long> billIds = apartment.getBillIds();
-            if (billIds == null) {
-                billIds = new HashSet<>();
-            }
-            billIds.add(bill.getId());
-            apartment.setBillIds(billIds);
-            apartmentRepository.save(apartment);
-        }
+        // Apartment billIds update & notification handled by orchestrator-service
     }
 
     @Transactional
@@ -304,17 +260,7 @@ public class BillService {
 
     @Transactional
     public void deleteBill(Long id) {
-        Bill bill = billRepository.findById(id).orElse(null);
-        if (bill != null) {
-            Apartment apartment = apartmentRepository.findByApartmentNumber(bill.getApartmentNumber());
-            if (apartment != null) {
-                Set<Long> billIds = apartment.getBillIds();
-                if (billIds != null) {
-                    billIds.remove(bill.getId());
-                    apartment.setBillIds(billIds);
-                    apartmentRepository.save(apartment);
-                }
-            }
+        if (billRepository.existsById(id)) {
             billRepository.deleteById(id);
         }
     }
@@ -326,58 +272,7 @@ public class BillService {
         return billRepository.findById(id);
     }
 
-    private void sendBillNotification(BillDTO billDTO) {
-        Apartment apartment = apartmentRepository.findByApartmentNumber(billDTO.getApartmentNumber());
-        if (apartment == null || apartment.getResidentIds() == null || apartment.getResidentIds().isEmpty()) {
-            return;
-        }
-
-        List<Resident> residents = residentRepository.findAllById(apartment.getResidentIds());
-
-        String notificationMessage = String.format(
-                "Hóa đơn %s mới cho căn hộ %s: %s. Số tiền: %,.0f VNĐ. Hạn thanh toán: %s",
-                billDTO.getBillType(),
-                billDTO.getApartmentNumber(),
-                billDTO.getDescription(),
-                billDTO.getAmount(),
-                billDTO.getDueDate().format(DateTimeFormatter.ofPattern("dd/MM/yyyy"))
-        );
-
-        for (Resident resident : residents) {
-            notificationService.createNotification(
-                    resident.getId(),
-                    notificationMessage,
-                    "Bill: " + billDTO.getDescription(),
-                    "/user/apartment-detail"
-            );
-        }
-    }
-
-    private void sendBillNotification(Bill bill) {
-        Apartment apartment = apartmentRepository.findByApartmentNumber(bill.getApartmentNumber());
-        if (apartment == null || apartment.getResidentIds() == null || apartment.getResidentIds().isEmpty()) {
-            return;
-        }
-
-        List<Resident> residents = residentRepository.findAllById(apartment.getResidentIds());
-
-        String notificationMessage = String.format(
-                "Hóa đơn %s mới cho căn hộ %s. Số tiền: %,.0f VNĐ. Hạn thanh toán: %s",
-                bill.getBillType(),
-                bill.getApartmentNumber(),
-                bill.getAmount(),
-                bill.getDueDate().format(DateTimeFormatter.ofPattern("dd/MM/yyyy"))
-        );
-
-        for (Resident resident : residents) {
-            notificationService.createNotification(
-                    resident.getId(),
-                    notificationMessage,
-                    "Bill: " + bill.getDescription(),
-                    "/bills/" + bill.getId() + "/payment"
-            );
-        }
-    }
+    // Bill notifications are handled by orchestrator-service -> notification-service
 
     @Transactional
     public Bill regenerateQrCode(Long billId) {
@@ -417,28 +312,7 @@ public class BillService {
     }
 
     public void sendPaymentConfirmation(Bill bill) {
-        Apartment apartment = apartmentRepository.findByApartmentNumber(bill.getApartmentNumber());
-        if (apartment == null || apartment.getResidentIds() == null || apartment.getResidentIds().isEmpty()) {
-            return;
-        }
-        
-        List<Resident> residents = residentRepository.findAllById(apartment.getResidentIds());
-        
-        String notificationMessage = String.format(
-                "Thanh toán thành công! Hóa đơn %s cho căn hộ %s đã được thanh toán. Số tiền: %,.0f VNĐ.",
-                bill.getBillType(),
-                bill.getApartmentNumber(),
-                bill.getAmount()
-        );
-        
-        for (Resident resident : residents) {
-            notificationService.createNotification(
-                    resident.getId(),
-                    notificationMessage,
-                    "Bill: " + bill.getDescription(),
-                    "/user/apartment-detail"
-            );
-        }
+        // Payment confirmation notification handled by orchestrator-service
     }
 
     @Transactional
@@ -519,31 +393,7 @@ public class BillService {
         
         System.out.println("Đang gửi nhắc nhở thanh toán cho " + billsWithDueDateApproaching.size() + " hóa đơn có hạn thanh toán vào " + reminderDate);
         
-        for (Bill bill : billsWithDueDateApproaching) {
-            Apartment apartment = apartmentRepository.findByApartmentNumber(bill.getApartmentNumber());
-            if (apartment == null || apartment.getResidentIds() == null || apartment.getResidentIds().isEmpty()) {
-                continue;
-            }
-            
-            Set<Long> residentIds = apartment.getResidentIds();
-            if (residentIds != null && !residentIds.isEmpty()) {
-                String reminderMessage = String.format(
-                        "NHẮC NHỞ THANH TOÁN: Hóa đơn %s cho căn hộ %s sắp đến hạn. " +
-                        "Số tiền: %,.0f VNĐ. Hạn thanh toán: %s. Vui lòng thanh toán đúng hạn!",
-                        bill.getBillType(),
-                        bill.getApartmentNumber(),
-                        bill.getAmount(),
-                        bill.getDueDate().format(DateTimeFormatter.ofPattern("dd/MM/yyyy"))
-                );
-                
-                for (Long residentId : residentIds) {
-                    notificationService.createNotification(residentId, reminderMessage,
-                            "Bill: " + bill.getDescription(), "/bills/" + bill.getId() + "/payment");
-                }
-                
-                System.out.println("Đã gửi nhắc nhở thanh toán cho hóa đơn ID: " + bill.getId());
-            }
-        }
+        // Payment reminder notifications handled by orchestrator-service
     }
 
     public List<Bill> findByApartmentNumberAndStatus(String apartmentNumber, BillStatus billStatus) {

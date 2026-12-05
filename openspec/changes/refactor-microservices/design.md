@@ -62,7 +62,8 @@ The existing `Backend/` is a Spring Boot 3.4.3 (Java 17) monolith using MySQL (S
 - **Gộp `Apartment` + `Resident` vào `apartment-service`**: Residents belong directly to apartments; keeping them together avoids unnecessary distributed joins while keeping the service count manageable (4 domain services).
 - **API Gateway**: Spring Cloud Gateway handles routing and JWT validation/forwarding.
 
-### Components Omitted (Handled Natively by Kubernetes)
+### Components Omitted (Handled Natively by Kubernetes / Rancher RKE2)
+- **Target Cluster**: **Rancher RKE2** (push container images to a registry such as Docker Hub / `ghcr.io`, and expose `api-gateway` via RKE2 Nginx Ingress or `NodePort` if no `LoadBalancer` is provisioned).
 - **Service Registry (Eureka / Consul)**: Replaced by **Kubernetes `Service` + CoreDNS** (automatic Pod IP tracking and DNS resolution).
 - **Application-Level Load Balancer (Ribbon / Spring Cloud LoadBalancer)**: Replaced by **Kubernetes `Service` (`kube-proxy`)**.
 - **Spring Cloud Config Server**: Replaced by **Kubernetes `ConfigMap` & `Secret`** for centralized environment configuration.

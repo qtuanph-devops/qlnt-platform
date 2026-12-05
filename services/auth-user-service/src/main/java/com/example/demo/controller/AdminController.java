@@ -16,12 +16,7 @@ import java.util.Map;
 public class AdminController {
     @Autowired
     private UserService userService;
-    
-    @Autowired
-    private ResidentService residentService;
 
-    @Autowired
-    private ApartmentService apartmentService;
 
 
     @GetMapping("/home")

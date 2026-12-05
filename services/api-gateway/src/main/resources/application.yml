@@ -20,6 +20,10 @@ spring:
             allowedHeaders: "*"
             allowCredentials: true
       routes:
+        - id: orchestrator-legacy-routes
+          uri: ${ORCHESTRATOR_SERVICE_URL:http://orchestrator-service:8085}
+          predicates:
+            - Path=/api/user/apartment-detail/**,/api/orchestrator/**
         - id: auth-user-service
           uri: ${AUTH_USER_SERVICE_URL:http://auth-user-service:8081}
           predicates:
