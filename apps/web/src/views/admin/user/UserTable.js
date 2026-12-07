@@ -648,6 +648,11 @@ export default function ColumnTable({ tableData, columnsConfig, refreshData }) {
   const handleSubmit = async (formData) => {
       const formattedData = {
           ...formData,
+          // The form stores age as a string; the Go API expects a number.
+          age:
+              formData.age === '' || formData.age === null || formData.age === undefined
+                  ? null
+                  : Number(formData.age),
           apartmentNumbers: formData.apartmentNumbers
               ? formData.apartmentNumbers
                   .split(',')
