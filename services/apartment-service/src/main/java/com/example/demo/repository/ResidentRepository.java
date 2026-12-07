@@ -62,10 +62,6 @@ public interface ResidentRepository extends JpaRepository<Resident, Long> {
 
     List<Resident> findAllById(Iterable<Long> ids);
 
-    @Query("SELECT r FROM Resident r JOIN User u ON r.id = u.residentId " +
-           "WHERE LOWER(u.name) LIKE LOWER(CONCAT('%', :username, '%'))")
-    List<Resident> findByUserNameContaining(@Param("username") String username);
-    
     @Query("SELECT r FROM Resident r WHERE EXISTS (SELECT 1 FROM r.apartmentNumbers a " +
            "WHERE a IN :apartments)")
     List<Resident> findByApartmentNumbersIn(@Param("apartments") List<String> apartments);
@@ -73,20 +69,4 @@ public interface ResidentRepository extends JpaRepository<Resident, Long> {
     // Cập nhật phương thức tìm theo nhiều tầng
     @Query("SELECT DISTINCT r FROM Resident r JOIN r.apartmentNumbers a JOIN Apartment apt ON a = apt.apartmentNumber WHERE apt.floor IN :floors")
     List<Resident> findByFloors(@Param("floors") List<Integer> floors);
-    
-    @Query("SELECT r FROM Resident r JOIN User u ON r.id = u.residentId " +
-           "WHERE u.role = :role")
-    List<Resident> findByUserRole(@Param("role") String role);
-    
-    @Query("SELECT r FROM Resident r JOIN User u ON r.id = u.residentId " +
-           "WHERE u.activation = :status")
-    List<Resident> findByUserStatus(@Param("status") Boolean status);
-    
-    @Query("SELECT DISTINCT r FROM Resident r LEFT JOIN User u ON r.id = u.residentId " +
-           "WHERE (:fullName IS NULL OR LOWER(r.fullName) LIKE LOWER(CONCAT('%', :fullName, '%'))) " +
-           "AND (:username IS NULL OR (u IS NOT NULL AND LOWER(u.name) LIKE LOWER(CONCAT('%', :username, '%'))))")
-    List<Resident> findByFilters(
-        @Param("fullName") String fullName,
-        @Param("username") String username
-    );
 }

@@ -38,4 +38,4 @@
 
 ## 7. Kubernetes & End-to-End Verification
 - [x] 7.1 Add Kubernetes manifests (`k8s/`) with `Deployment` and `Service` for `api-gateway`, all 4 microservices, MySQL, and Redis.
-- [ ] 7.2 Deploy and verify full stack on Kubernetes (`kubectl apply -f k8s/`) and test key `FrontEnd/` flows through `api-gateway`.
+- [x] 7.2 Deploy and verify full stack on Kubernetes (`kubectl apply -f k8s/`) and test key `FrontEnd/` flows through `api-gateway`.

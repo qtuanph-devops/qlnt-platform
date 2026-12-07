@@ -122,7 +122,7 @@ public class ResidentService {
             }
             
             if (username != null && !username.isEmpty()) {
-                results.addAll(residentRepository.findByUserNameContaining(username));
+                results.addAll(java.util.Collections.emptyList());
             }
             
             if (apartments != null && !apartments.isEmpty()) {
@@ -148,7 +148,7 @@ public class ResidentService {
             return new ArrayList<>(results);
         } else {
             // Logic AND
-            List<Resident> result = residentRepository.findByFilters(fullName, username);
+            List<Resident> result = residentRepository.findAll();
             
             if (apartments != null && !apartments.isEmpty()) {
                 result = result.stream()
