@@ -129,7 +129,7 @@ function SignIn() {
 
         const data = await response.json();
 
-        if (data.message === 'Password changed successfully') {
+        if (data.success === true) {
             toast({
                 title: 'Password Reset Successful!',
                 status: 'success',
@@ -141,7 +141,7 @@ function SignIn() {
             setTimeout(() => {
                 navigate('/auth/sign-in');
             }, 2000);
-      }else if (resendData.message === 'Phiên đăng ký đã hết hạn!') {
+      }else if (data.message === 'Phiên đăng ký đã hết hạn!') {
         toast({
             title: 'Verification Failed!',
             description: 'Session is outdated',
@@ -155,7 +155,7 @@ function SignIn() {
           navigate('/auth/sign-up');
         }, 2000);
       }
-      else if (resendData.message === 'OTP không đúng. Vui lòng thử lại!!') {
+      else if (data.message === 'OTP không đúng. Vui lòng thử lại!!' || data.message === 'Invalid OTP!') {
         toast({
             title: 'Verification Failed!',
             description: 'OTP is wrong. Please try again!',
@@ -168,7 +168,7 @@ function SignIn() {
        else {
         toast({
           title: 'Verification Failed!',
-          description: 'Session is outdated',
+          description: data.message || 'Session is outdated',
           status: 'error',
           duration: 2000,
           isClosable: true,
