@@ -648,6 +648,11 @@ export default function ColumnTable({ tableData, columnsConfig, refreshData }) {
   const handleSubmit = async (formData) => {
       const formattedData = {
           ...formData,
+          // The form stores age as a string; the Go API expects a number.
+          age:
+              formData.age === '' || formData.age === null || formData.age === undefined
+                  ? null
+                  : Number(formData.age),
           apartmentNumbers: formData.apartmentNumbers
               ? formData.apartmentNumbers
                   .split(',')
@@ -884,16 +889,18 @@ export default function ColumnTable({ tableData, columnsConfig, refreshData }) {
       tableData,
   );
 
+  // Keep the table bound to the mutable list: the per-row delete action only
+  // updates `data`, so reading `originalData` here left deleted rows visible.
   const filteredData = React.useMemo(() => {
       if (searchTerm.trim() === '') {
-          return originalData;
+          return data;
       }
-      return originalData.filter((item) =>
+      return data.filter((item) =>
           Object.values(item).some((value) =>
               String(value).toLowerCase().includes(searchTerm.toLowerCase()),
           ),
       );
-  }, [searchTerm, originalData]);
+  }, [searchTerm, data]);
 
   const table = useReactTable({
       data: filteredData,

@@ -1,0 +1,15 @@
+version: "2"
+
+# golangci-lint v2: gofmt is configured as a formatter, not a linter.
+linters:
+  default: none
+  enable:
+    - errcheck
+    - govet
+    - ineffassign
+    - staticcheck
+    - unused
+
+formatters:
+  enable:
+    - gofmt

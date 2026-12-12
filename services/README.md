@@ -6,7 +6,9 @@ Hiện tại:
 
 ```text
 services/
-└── core/          # Spring Boot monolith hiện tại
+├── core/          # Spring Boot monolith hiện tại
+├── property/      # Go/Gin Property service (v1, chưa cutover)
+└── billing/       # Go/Gin Billing service (v1, chưa cutover)
 ```
 
 Tương lai, mỗi service sẽ là một repository riêng:
@@ -21,8 +23,9 @@ quanlyphongtro-reporting/
 quanlyphongtro-gateway/
 ```
 
-Các thư mục `identity`, `property`, `billing`, `notification`, `reporting`,
-`gateway` hiện chỉ là placeholder + README. Chưa có code.
+Các thư mục `identity`, `notification`, `reporting`, `gateway` hiện chỉ là
+placeholder + README. `property` và `billing` đã có code v1 nhưng chưa cutover
+traffic khỏi core.
 
 ## Nguyên tắc
 
