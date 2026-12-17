@@ -1,0 +1,809 @@
+openapi: 3.0.3
+info:
+  title: Property Service — Internal API
+  version: 1.0.0
+  description: |
+    Internal service-to-service API của Property service. Đây là **contract thiết
+    kế mới cho Property v1**, không trích xuất từ `services/core` và không phải
+    public API.
+
+    Phạm vi và nguyên tắc:
+
+    - **Không expose qua ingress.** Chỉ Service trong cluster gọi được, qua
+      ClusterIP Service + NetworkPolicy/service mesh. Không khai báo route này
+      trong Ingress/Gateway public.
+    - Auth bằng header `X-Internal-Token`, giá trị lấy từ biến môi trường
+      `PROPERTY_INTERNAL_TOKEN`. Không dùng JWT user cho internal API.
+    - Idempotency:
+      - `POST .../occupants` idempotent theo cặp `(apartmentId, residentId)`;
+        gọi lại khi occupancy đang ACTIVE trả `firstOccupancy=false` và status
+        hiện tại. `requestId` là dedupe/audit key tùy chọn.
+      - `DELETE .../occupants/{residentId}` idempotent; gọi lại khi không còn
+        occupancy ACTIVE trả `becameVacant=false`, status hiện tại.
+      - `PUT .../apartments` là **full-set sync**: set gửi lên thay thế toàn bộ
+        set hiện tại (thêm phần thiếu, xóa phần thừa), không phải append.
+      - `POST .../apartments/{apartmentNumber}/billing-complete` idempotent; đánh
+        dấu `billing_status='DONE'` cho occupancy ACTIVE, trả 204 kể cả khi đã
+        DONE, và 404 khi resident không có occupancy ACTIVE ở apartment đó.
+      - `PUT .../projection` là upsert idempotent.
+      - `DELETE .../projection` idempotent, trả 204 kể cả khi không tồn tại.
+    - Property **không ghi bảng `residents` gốc** của identity. `resident_projection`
+      chỉ là read model; identity là source of truth.
+    - `firstOccupancy` / `firstOccupancyApartmentNumbers` được trả về để
+      orchestrator gọi billing. **Property không tạo bill.** Sau khi billing tạo
+      bill thành công, orchestrator gọi `billing-complete` để tắt tín hiệu
+      `PENDING`; nếu billing fail, lần sync sau vẫn trả lại apartment đó trong
+      `firstOccupancy`.
+    - Error body của internal API dùng JSON `{ "error": "..." }`, khác với
+      public API (xem `api/openapi.yaml`).
+servers:
+  - url: http://property:8080
+    description: Cluster-internal Service; không route qua ingress public
+security:
+  - internalToken: []
+tags:
+  - name: Internal Apartments
+    description: Đọc/ghi apartment và occupancy cho service nội bộ
+  - name: Internal Residents
+    description: Đồng bộ resident projection và apartment set
+paths:
+  /internal/v1/apartments:
+    get:
+      tags:
+        - Internal Apartments
+      operationId: internalListApartments
+      summary: Danh sách toàn bộ apartment
+      description: |
+        Trả toàn bộ apartment, sắp xếp theo `id` tăng dần. Dùng cho các read
+        model nội bộ cần ánh xạ floor/apartment number, ví dụ BFF filter theo
+        tầng và chuẩn bị hóa đơn tiện ích.
+
+        Không phân trang. Database rỗng trả `[]`. Không trả `null`.
+      responses:
+        '200':
+          description: Danh sách apartment
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/InternalApartment'
+        '401':
+          $ref: '#/components/responses/InternalUnauthorized'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /internal/v1/apartments/{id}:
+    get:
+      tags:
+        - Internal Apartments
+      operationId: internalGetApartment
+      summary: Lấy apartment theo ID
+      description: |
+        Trả apartment cùng status hiện tại. Dùng cho billing/reporting và các
+        service cần snapshot apartment.
+      parameters:
+        - $ref: '#/components/parameters/ApartmentId'
+      responses:
+        '200':
+          description: Apartment
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/InternalApartment'
+        '401':
+          $ref: '#/components/responses/InternalUnauthorized'
+        '404':
+          $ref: '#/components/responses/InternalNotFound'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /internal/v1/apartments/by-floor:
+    get:
+      tags:
+        - Internal Apartments
+      operationId: internalListApartmentsByFloor
+      summary: Danh sách apartment theo floor
+      description: |
+        Trả các apartment có `floor` nằm trong danh sách, sắp xếp theo
+        `apartmentId` tăng dần. Dùng cho billing khi filter bill theo floor —
+        billing không giữ bản sao floor và không đọc trực tiếp DB property.
+
+        `floors` là danh sách số nguyên phân tách bằng dấu phẩy, ví dụ `1,2`.
+        Thiếu hoặc có token không hợp lệ trả 400, không bao giờ trả toàn bộ
+        apartment như một fallback.
+      parameters:
+        - name: floors
+          in: query
+          required: true
+          description: Danh sách floor, phân tách bằng dấu phẩy.
+          schema:
+            type: string
+          example: '1,2'
+      responses:
+        '200':
+          description: Danh sách apartment
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/InternalApartment'
+        '400':
+          $ref: '#/components/responses/InternalBadRequest'
+        '401':
+          $ref: '#/components/responses/InternalUnauthorized'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /internal/v1/apartments/by-number/{number}:
+    get:
+      tags:
+        - Internal Apartments
+      operationId: internalGetApartmentByNumber
+      summary: Lấy apartment theo apartment number
+      description: |
+        Apartment number là unique và so khớp chính xác (case-sensitive), không
+        phải substring. Dùng khi billing chỉ có `apartmentNumber`.
+      parameters:
+        - name: number
+          in: path
+          required: true
+          description: Apartment number, ví dụ `A0001`.
+          schema:
+            type: string
+          example: A0001
+      responses:
+        '200':
+          description: Apartment
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/InternalApartment'
+        '401':
+          $ref: '#/components/responses/InternalUnauthorized'
+        '404':
+          $ref: '#/components/responses/InternalNotFound'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /internal/v1/apartments/{id}/occupants:
+    get:
+      tags:
+        - Internal Apartments
+      operationId: internalListOccupants
+      summary: Danh sách occupant đang active
+      description: |
+        Chỉ trả các occupancy có status `ACTIVE`, sắp xếp theo `residentId` tăng
+        dần. Không trả occupancy đã kết thúc.
+      parameters:
+        - $ref: '#/components/parameters/ApartmentId'
+      responses:
+        '200':
+          description: Danh sách occupant
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Occupant'
+        '401':
+          $ref: '#/components/responses/InternalUnauthorized'
+        '404':
+          $ref: '#/components/responses/InternalNotFound'
+        '500':
+          $ref: '#/components/responses/InternalError'
+    post:
+      tags:
+        - Internal Apartments
+      operationId: internalAssignOccupant
+      summary: Gán resident vào apartment
+      description: |
+        Tạo occupancy `ACTIVE` nếu chưa có. Idempotent theo
+        `(apartmentId, residentId)`.
+
+        `firstOccupancy=true` khi trước đó apartment không có occupancy ACTIVE
+        nào. Khi đó:
+
+        - Nếu apartment đang `VACANT` → chuyển `RENT`.
+        - Các status khác giữ nguyên (theo hành vi core).
+        - Occupancy được tạo với `billing_status='PENDING'`; occupancy thứ hai
+          trở đi có `billing_status='DONE'`.
+        - Property **không** tạo bill; orchestrator dùng `firstOccupancy` để gọi
+          billing, sau đó gọi `billing-complete` để tắt tín hiệu PENDING.
+
+        `residentId` phải tồn tại trong `resident_projection`, nếu không trả 404.
+      parameters:
+        - $ref: '#/components/parameters/ApartmentId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AssignOccupantRequest'
+            example:
+              residentId: 101
+              requestId: assign-2026-12-04-001
+      responses:
+        '200':
+          description: Kết quả gán occupant
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AssignOccupantResponse'
+              example:
+                firstOccupancy: true
+                apartmentStatus: RENT
+        '400':
+          $ref: '#/components/responses/InternalBadRequest'
+        '401':
+          $ref: '#/components/responses/InternalUnauthorized'
+        '404':
+          $ref: '#/components/responses/InternalNotFound'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /internal/v1/apartments/{id}/occupants/{residentId}:
+    delete:
+      tags:
+        - Internal Apartments
+      operationId: internalRemoveOccupant
+      summary: Kết thúc occupancy của resident
+      description: |
+        Đánh dấu occupancy `ACTIVE` thành `ENDED` (set `end_date`). Idempotent:
+        nếu không còn occupancy ACTIVE cho cặp này, trả 200 với
+        `becameVacant=false` và status hiện tại.
+
+        `becameVacant=true` chỉ khi apartment chuyển sang `VACANT`:
+        không còn occupancy ACTIVE **và** status đang là `RENT`. Nếu status là
+        `OCCUPIED`, giữ nguyên (theo hành vi core) và `becameVacant=false`.
+
+        Property không xóa bill đã tạo; orchestrator/billing tự xử lý.
+      parameters:
+        - $ref: '#/components/parameters/ApartmentId'
+        - name: residentId
+          in: path
+          required: true
+          schema:
+            type: integer
+            format: int64
+          example: 101
+      responses:
+        '200':
+          description: Kết quả kết thúc occupancy
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RemoveOccupantResponse'
+              example:
+                becameVacant: false
+                apartmentStatus: RENT
+        '401':
+          $ref: '#/components/responses/InternalUnauthorized'
+        '404':
+          $ref: '#/components/responses/InternalNotFound'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /internal/v1/residents/{id}/apartments:
+    get:
+      tags:
+        - Internal Residents
+      operationId: internalListResidentApartments
+      summary: Danh sách apartment của resident
+      description: |
+        Trả các apartment mà resident đang có occupancy ACTIVE, sắp xếp theo
+        `apartmentId` tăng dần. `status` là status của apartment, không phải
+        status occupancy.
+      parameters:
+        - $ref: '#/components/parameters/ResidentId'
+      responses:
+        '200':
+          description: Danh sách apartment
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/ResidentApartment'
+        '401':
+          $ref: '#/components/responses/InternalUnauthorized'
+        '404':
+          $ref: '#/components/responses/InternalNotFound'
+        '500':
+          $ref: '#/components/responses/InternalError'
+    put:
+      tags:
+        - Internal Residents
+      operationId: internalSyncResidentApartments
+      summary: Đồng bộ toàn bộ apartment set của resident
+      description: |
+        **Full-set sync**: `apartmentNumbers` gửi lên là set đích. Property thêm
+        occupancy cho apartment chưa có, kết thúc occupancy của apartment không
+        còn trong set. Thực hiện trong một transaction.
+
+        Idempotent: gửi lại cùng set trả `added`/`removed` rỗng;
+        `firstOccupancy` vẫn giữ các occupancy còn `PENDING`.
+
+        `added`/`removed` là apartment number. `firstOccupancyApartmentNumbers`
+        chỉ liệt kê first occupancy được tạo trong lần sync này (giữ tương thích).
+
+        `firstOccupancy` là tín hiệu **bền vững**: liệt kê mọi occupancy ACTIVE
+        của resident còn `billing_status='PENDING'`, kèm `occupancyId`, sắp xếp
+        theo apartment ID. Vì đọc từ trạng thái lưu trong DB, retry sau khi
+        billing fail vẫn trả lại đúng apartment/occupancy cần tạo bill; second
+        occupant đã `DONE` không bao giờ bị trả lại. Orchestrator gọi
+        `billing-complete` sau khi billing thành công. Property không tạo bill.
+
+        Apartment number không tồn tại → 400, không áp dụng partial update.
+      parameters:
+        - $ref: '#/components/parameters/ResidentId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SyncResidentApartmentsRequest'
+            example:
+              apartmentNumbers:
+                - A0001
+                - A0002
+      responses:
+        '200':
+          description: Kết quả sync
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SyncResidentApartmentsResponse'
+              example:
+                added:
+                  - A0001
+                removed:
+                  - A0003
+                firstOccupancy:
+                  - apartmentNumber: A0001
+                    occupancyId: 42
+                firstOccupancyApartmentNumbers:
+                  - A0001
+        '400':
+          $ref: '#/components/responses/InternalBadRequest'
+        '401':
+          $ref: '#/components/responses/InternalUnauthorized'
+        '404':
+          $ref: '#/components/responses/InternalNotFound'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /internal/v1/residents/{id}/apartments/{apartmentNumber}/billing-complete:
+    post:
+      tags:
+        - Internal Residents
+      operationId: internalCompleteResidentApartmentBilling
+      summary: Đánh dấu billing đã tạo bill cho first occupancy
+      description: |
+        Xác nhận billing đã tạo các bill ban đầu cho occupancy ACTIVE đầu tiên
+        của resident tại apartment. Property set `billing_status='DONE'` trên
+        occupancy ACTIVE tương ứng để các lần sync sau không trả lại apartment
+        này trong `firstOccupancy`.
+
+        Idempotent: gọi lại khi đã `DONE` vẫn trả 204. Trả 404 khi resident
+        không có occupancy ACTIVE tại apartment (hoặc apartment number không
+        tồn tại). Property không tạo bill và không xóa bill đã tạo.
+      parameters:
+        - $ref: '#/components/parameters/ResidentId'
+        - name: apartmentNumber
+          in: path
+          required: true
+          description: Apartment number, so khớp chính xác (case-sensitive).
+          schema:
+            type: string
+          example: A0001
+      responses:
+        '204':
+          description: Đã đánh dấu DONE (hoặc đã DONE trước đó), không có body
+        '400':
+          $ref: '#/components/responses/InternalBadRequest'
+        '401':
+          $ref: '#/components/responses/InternalUnauthorized'
+        '404':
+          $ref: '#/components/responses/InternalNotFound'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /internal/v1/residents/{id}/projection:
+    put:
+      tags:
+        - Internal Residents
+      operationId: internalUpsertResidentProjection
+      summary: Upsert resident projection
+      description: |
+        Upsert read model `resident_projection` từ identity. Không tạo/sửa bảng
+        `residents` gốc. Không thay đổi occupancy.
+
+        `residentId` trong body phải khớp path; nếu khác trả 400. Idempotent.
+      parameters:
+        - $ref: '#/components/parameters/ResidentId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ResidentProjectionUpsert'
+            example:
+              residentId: 101
+              fullName: Nguyễn Văn An
+              email: an.nguyen@example.com
+              phone: '0901000001'
+              age: 35
+              gender: MALE
+              status: THUONGTRU
+              role: RESIDENT
+      responses:
+        '204':
+          description: Upsert thành công, không có body
+        '400':
+          $ref: '#/components/responses/InternalBadRequest'
+        '401':
+          $ref: '#/components/responses/InternalUnauthorized'
+        '500':
+          $ref: '#/components/responses/InternalError'
+    delete:
+      tags:
+        - Internal Residents
+      operationId: internalDeleteResidentProjection
+      summary: Xóa resident projection
+      description: |
+        Xóa read model. Idempotent: trả 204 kể cả khi projection không tồn tại.
+
+        **Không** tự xóa occupancy ACTIVE. Caller phải kết thúc occupancy trước
+        (qua `DELETE /apartments/{id}/occupants/{residentId}`) để tránh orphan.
+        Việc xử lý projection thiếu ở public API là `[DECISION]` của property
+        (xem `docs/property-behavior.md`).
+      parameters:
+        - $ref: '#/components/parameters/ResidentId'
+      responses:
+        '204':
+          description: Đã xóa (hoặc không tồn tại), không có body
+        '401':
+          $ref: '#/components/responses/InternalUnauthorized'
+        '500':
+          $ref: '#/components/responses/InternalError'
+components:
+  securitySchemes:
+    internalToken:
+      type: apiKey
+      in: header
+      name: X-Internal-Token
+      description: |
+        Shared secret lấy từ `PROPERTY_INTERNAL_TOKEN`. Chỉ dùng cho traffic
+        service-to-service trong cluster; không gửi từ browser.
+  parameters:
+    ApartmentId:
+      name: id
+      in: path
+      required: true
+      description: Apartment ID (BIGINT).
+      schema:
+        type: integer
+        format: int64
+      example: 3
+    ResidentId:
+      name: id
+      in: path
+      required: true
+      description: Resident ID (BIGINT), khóa của `resident_projection`.
+      schema:
+        type: integer
+        format: int64
+      example: 101
+  responses:
+    InternalUnauthorized:
+      description: Thiếu hoặc sai `X-Internal-Token`
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/InternalError'
+          example:
+            error: unauthorized
+    InternalBadRequest:
+      description: Request không hợp lệ
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/InternalError'
+          example:
+            error: invalid request
+    InternalNotFound:
+      description: Không tìm thấy apartment/resident
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/InternalError'
+          example:
+            error: not found
+    InternalError:
+      description: Lỗi nội bộ
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/InternalError'
+          example:
+            error: internal server error
+  schemas:
+    ApartmentStatus:
+      type: string
+      enum:
+        - OCCUPIED
+        - VACANT
+        - RENT
+    ApartmentType:
+      type: string
+      enum:
+        - KIOT
+        - STANDARD
+        - PENHOUSE
+    ResidentRole:
+      type: string
+      enum:
+        - ADMIN
+        - RESIDENT
+    ResidentStatus:
+      type: string
+      enum:
+        - THUONGTRU
+        - TAMTRU
+        - TAMVANG
+    InternalError:
+      type: object
+      required:
+        - error
+      properties:
+        error:
+          type: string
+          example: not found
+    InternalApartment:
+      type: object
+      required:
+        - id
+        - apartmentNumber
+        - roomNumber
+        - status
+      properties:
+        id:
+          type: integer
+          format: int64
+          example: 3
+        apartmentNumber:
+          type: string
+          example: A0003
+        roomNumber:
+          type: string
+          example: '201'
+        floor:
+          type: integer
+          format: int32
+          nullable: true
+          example: 2
+        area:
+          type: number
+          format: double
+          nullable: true
+          description: |
+            Java `Double`. Giữ `20.0` nếu caller cần parity với public list.
+          example: 45.0
+        status:
+          $ref: '#/components/schemas/ApartmentStatus'
+        type:
+          nullable: true
+          allOf:
+            - $ref: '#/components/schemas/ApartmentType'
+    Occupant:
+      type: object
+      description: Resident đang có occupancy ACTIVE, lấy từ resident_projection.
+      required:
+        - residentId
+        - fullName
+      properties:
+        residentId:
+          type: integer
+          format: int64
+          example: 102
+        fullName:
+          type: string
+          example: Trần Thị Bình
+        email:
+          type: string
+          format: email
+          nullable: true
+          example: binh.tran@example.com
+        phone:
+          type: string
+          nullable: true
+          example: '0901000002'
+        age:
+          type: integer
+          format: int64
+          nullable: true
+          example: 29
+        gender:
+          type: string
+          nullable: true
+          example: FEMALE
+        status:
+          nullable: true
+          allOf:
+            - $ref: '#/components/schemas/ResidentStatus'
+        role:
+          allOf:
+            - $ref: '#/components/schemas/ResidentRole'
+    ResidentApartment:
+      type: object
+      required:
+        - apartmentId
+        - apartmentNumber
+        - status
+      properties:
+        apartmentId:
+          type: integer
+          format: int64
+          example: 2
+        apartmentNumber:
+          type: string
+          example: A0002
+        status:
+          $ref: '#/components/schemas/ApartmentStatus'
+    AssignOccupantRequest:
+      type: object
+      required:
+        - residentId
+      properties:
+        residentId:
+          type: integer
+          format: int64
+          example: 101
+        requestId:
+          type: string
+          nullable: true
+          maxLength: 128
+          description: |
+            Dedupe/audit key tùy chọn. Cùng `requestId` nên trả cùng kết quả
+            trong cửa sổ idempotency do property quy định.
+          example: assign-2026-12-04-001
+    AssignOccupantResponse:
+      type: object
+      required:
+        - firstOccupancy
+        - apartmentStatus
+      properties:
+        firstOccupancy:
+          type: boolean
+          description: |
+            `true` nếu đây là occupancy ACTIVE đầu tiên của apartment. Dùng để
+            orchestrator gọi billing; property không tạo bill.
+          example: true
+        apartmentStatus:
+          $ref: '#/components/schemas/ApartmentStatus'
+    RemoveOccupantResponse:
+      type: object
+      required:
+        - becameVacant
+        - apartmentStatus
+      properties:
+        becameVacant:
+          type: boolean
+          description: |
+            `true` chỉ khi apartment chuyển sang `VACANT` (hết occupancy ACTIVE
+            và status trước đó là `RENT`).
+          example: true
+        apartmentStatus:
+          $ref: '#/components/schemas/ApartmentStatus'
+    SyncResidentApartmentsRequest:
+      type: object
+      required:
+        - apartmentNumbers
+      properties:
+        apartmentNumbers:
+          type: array
+          description: Set đích; thay thế toàn bộ set hiện tại.
+          items:
+            type: string
+          example:
+            - A0001
+            - A0002
+    SyncResidentApartmentsResponse:
+      type: object
+      required:
+        - added
+        - removed
+        - firstOccupancy
+        - firstOccupancyApartmentNumbers
+      properties:
+        added:
+          type: array
+          items:
+            type: string
+          example:
+            - A0001
+        removed:
+          type: array
+          items:
+            type: string
+          example:
+            - A0003
+        firstOccupancy:
+          type: array
+          description: |
+            Mọi occupancy ACTIVE của resident còn `billing_status='PENDING'`,
+            sắp xếp theo apartment ID. Bao gồm occupancy PENDING từ các lần sync
+            trước, nên retry sau khi billing fail vẫn thấy apartment cần tạo
+            bill. Gọi `billing-complete` để chuyển sang `DONE`.
+          items:
+            $ref: '#/components/schemas/FirstOccupancy'
+          example:
+            - apartmentNumber: A0001
+              occupancyId: 42
+        firstOccupancyApartmentNumbers:
+          type: array
+          description: |
+            Các apartment number có occupancy ACTIVE đầu tiên **trong lần sync
+            này**. Giữ lại để tương thích với caller cũ; caller mới nên dùng
+            `firstOccupancy` để có `occupancyId` và retry được sau lỗi billing.
+          items:
+            type: string
+          example:
+            - A0001
+    FirstOccupancy:
+      type: object
+      required:
+        - apartmentNumber
+        - occupancyId
+      properties:
+        apartmentNumber:
+          type: string
+          example: A0001
+        occupancyId:
+          type: integer
+          format: int64
+          description: ID của row `apartment_occupancies` đang PENDING.
+          example: 42
+    ResidentProjectionUpsert:
+      type: object
+      required:
+        - residentId
+        - fullName
+        - email
+        - role
+      properties:
+        residentId:
+          type: integer
+          format: int64
+          description: Phải khớp path `{id}`.
+          example: 101
+        fullName:
+          type: string
+          example: Nguyễn Văn An
+        email:
+          type: string
+          format: email
+          example: an.nguyen@example.com
+        phone:
+          type: string
+          nullable: true
+          example: '0901000001'
+        age:
+          type: integer
+          format: int64
+          nullable: true
+          example: 35
+        gender:
+          type: string
+          nullable: true
+          description: Chuỗi tự do, core không dùng enum.
+          example: MALE
+        status:
+          nullable: true
+          allOf:
+            - $ref: '#/components/schemas/ResidentStatus'
+        role:
+          allOf:
+            - $ref: '#/components/schemas/ResidentRole'

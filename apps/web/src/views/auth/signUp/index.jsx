@@ -101,7 +101,8 @@ function SignUp() {
       fullName,
       email,
       phone,
-      age,
+      // The input is a string; the Go API expects a JSON number for *int64.
+      age: age === '' || age === null || age === undefined ? null : Number(age),
       gender,
       name,
       password,

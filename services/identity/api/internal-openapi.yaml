@@ -1,0 +1,348 @@
+openapi: 3.0.3
+info:
+  title: Identity internal API
+  version: 1.0.0
+  description: |
+    Service-to-service API used by the BFF and Notification.
+
+    Every route requires `X-Internal-Token`. User/resident mutation routes also
+    require `X-Actor-Subject`, the username of the authenticated administrator
+    from the JWT `sub`. The service loads that account and re-checks the
+    super-admin hierarchy; a missing/blank actor is rejected with 403 and there
+    is no unauthenticated fallback. Reads keep their existing token-only
+    authorization.
+servers:
+  - url: http://localhost:8082
+security:
+  - InternalToken: []
+components:
+  securitySchemes:
+    InternalToken:
+      type: apiKey
+      in: header
+      name: X-Internal-Token
+  parameters:
+    ActorSubject:
+      name: X-Actor-Subject
+      in: header
+      required: true
+      description: |
+        Username of the authenticated admin authorizing this mutation. Required
+        on POST/PUT/DELETE and activate/deactivate. Missing or blank -> 403; the
+        service also rejects an inactive/non-admin actor and a target outside
+        the actor's hierarchy.
+      schema:
+        type: string
+        minLength: 1
+  schemas:
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: string
+    User:
+      type: object
+      properties:
+        id: {type: integer, format: int64}
+        name: {type: string}
+        role: {type: string, enum: [ADMIN, USER]}
+        activation: {type: boolean}
+        residentId: {type: integer, format: int64, nullable: true}
+        dateCreated: {type: string}
+        resident:
+          allOf:
+            - $ref: '#/components/schemas/Resident'
+          nullable: true
+    Resident:
+      type: object
+      properties:
+        id: {type: integer, format: int64}
+        fullName: {type: string}
+        email: {type: string}
+        phone: {type: string, nullable: true}
+        age: {type: integer, format: int64, nullable: true}
+        gender: {type: string, nullable: true}
+        apartmentNumbers:
+          type: array
+          items: {type: string}
+        role: {type: string}
+        status: {type: string, nullable: true}
+        username: {type: string, nullable: true}
+        activation: {type: boolean, nullable: true}
+    CreateUserRequest:
+      type: object
+      required: [name, password, fullName, email]
+      properties:
+        name: {type: string, minLength: 3, maxLength: 64, pattern: '^[A-Za-z0-9._-]+$'}
+        password: {type: string}
+        role: {type: string, enum: [ADMIN, USER]}
+        activation:
+          type: boolean
+          default: true
+          description: Defaults to true. The BFF may create inactive, provision Property/Billing, then activate.
+        fullName: {type: string}
+        age: {type: integer, format: int64, nullable: true}
+        phone: {type: string, nullable: true}
+        email: {type: string}
+        apartmentNumbers:
+          type: array
+          items: {type: string}
+        status: {type: string, enum: [THUONGTRU, TAMTRU, TAMVANG], nullable: true}
+    UpdateUserRequest:
+      type: object
+      properties:
+        name: {type: string, minLength: 3, maxLength: 64, pattern: '^[A-Za-z0-9._-]+$'}
+        password: {type: string}
+        role: {type: string, enum: [ADMIN, USER]}
+        activation: {type: boolean}
+        fullName: {type: string}
+        age: {type: integer, format: int64, nullable: true}
+        phone: {type: string, nullable: true}
+        email: {type: string}
+        apartmentNumbers:
+          type: array
+          items: {type: string}
+        status: {type: string, enum: [THUONGTRU, TAMTRU, TAMVANG], nullable: true}
+    BatchResidentsRequest:
+      type: object
+      required: [ids]
+      properties:
+        ids:
+          type: array
+          items: {type: integer, format: int64}
+    ActivationResponse:
+      type: object
+      properties:
+        id: {type: integer, format: int64}
+        activation: {type: boolean}
+  responses:
+    Forbidden:
+      description: Missing/blank actor, inactive/non-admin actor, or hierarchy violation.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    NotFound:
+      description: User or resident not found.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+paths:
+  /internal/v1/users:
+    get:
+      summary: List all users
+      responses:
+        '200':
+          description: Users ordered by ID.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/User'
+    post:
+      summary: Create a user and resident on behalf of an admin
+      parameters:
+        - $ref: '#/components/parameters/ActorSubject'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateUserRequest'
+      responses:
+        '201':
+          description: Created user.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/User'
+        '400':
+          description: Validation error.
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          description: Username or email conflict.
+  /internal/v1/users/{id}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: {type: integer, format: int64, minimum: 1}
+    get:
+      summary: Get a user by ID
+      responses:
+        '200':
+          description: User.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/User'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    put:
+      summary: Update a user and resident on behalf of an admin
+      parameters:
+        - $ref: '#/components/parameters/ActorSubject'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateUserRequest'
+      responses:
+        '200':
+          description: Updated user.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/User'
+        '400':
+          description: Validation error.
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    delete:
+      summary: Delete a user and resident on behalf of an admin
+      parameters:
+        - $ref: '#/components/parameters/ActorSubject'
+      responses:
+        '204':
+          description: Deleted.
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /internal/v1/users/by-username/{name}:
+    get:
+      summary: Get a user by username
+      parameters:
+        - name: name
+          in: path
+          required: true
+          schema: {type: string}
+      responses:
+        '200':
+          description: User.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/User'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /internal/v1/users/{id}/activate:
+    post:
+      summary: Activate a user on behalf of an admin
+      parameters:
+        - $ref: '#/components/parameters/ActorSubject'
+        - name: id
+          in: path
+          required: true
+          schema: {type: integer, format: int64, minimum: 1}
+      responses:
+        '200':
+          description: Activation result.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ActivationResponse'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /internal/v1/users/{id}/deactivate:
+    post:
+      summary: Deactivate a user on behalf of an admin
+      parameters:
+        - $ref: '#/components/parameters/ActorSubject'
+        - name: id
+          in: path
+          required: true
+          schema: {type: integer, format: int64, minimum: 1}
+      responses:
+        '200':
+          description: Activation result.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ActivationResponse'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /internal/v1/residents:
+    get:
+      summary: List residents with filters (read; no actor header)
+      parameters:
+        - {name: fullName, in: query, schema: {type: string}}
+        - {name: username, in: query, schema: {type: string}}
+        - {name: role, in: query, schema: {type: string}}
+        - {name: status, in: query, schema: {type: string}}
+        - {name: activation, in: query, schema: {type: boolean}}
+        - {name: filterLogic, in: query, schema: {type: string, enum: [AND, OR]}}
+      responses:
+        '200':
+          description: Residents.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Resident'
+  /internal/v1/residents/{id}:
+    get:
+      summary: Get a resident by ID
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: {type: integer, format: int64, minimum: 1}
+      responses:
+        '200':
+          description: Resident.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Resident'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /internal/v1/residents/by-user/{userId}:
+    get:
+      summary: Get the resident of a user
+      parameters:
+        - name: userId
+          in: path
+          required: true
+          schema: {type: integer, format: int64, minimum: 1}
+      responses:
+        '200':
+          description: Resident.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Resident'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /internal/v1/residents/batch-get:
+    post:
+      summary: Batch-get residents (read-shaped mutation; token only)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BatchResidentsRequest'
+      responses:
+        '200':
+          description: Existing residents ordered by ID.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Resident'
+        '400':
+          description: Invalid request.

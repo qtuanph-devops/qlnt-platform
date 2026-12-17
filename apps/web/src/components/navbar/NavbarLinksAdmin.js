@@ -1,4 +1,4 @@
-import { useEffect, useState, useCallback } from 'react';
+import { useEffect, useState, useCallback, useRef } from 'react';
 import {
   Avatar,
   Button,
@@ -59,6 +59,15 @@ export default function HeaderLinks(props) {
   const [deletingIds, setDeletingIds] = useState({});
   const [markAllStatus, setMarkAllStatus] = useState('idle'); // Thêm state cho Mark all read
 
+  // Keep the latest notifications in a ref so the polling callback does not
+  // depend on state. Depending on notifications.unreadNotifications recreated
+  // the callback after every poll, which re-ran the effect and caused a tight
+  // request loop.
+  const notificationsRef = useRef(notifications);
+  useEffect(() => {
+    notificationsRef.current = notifications;
+  }, [notifications]);
+
   // Fetch notifications
   const fetchNotifications = useCallback(async () => {
     try {
@@ -74,8 +83,9 @@ export default function HeaderLinks(props) {
       const data = await response.json();
 
       // Check for new notifications
+      const previous = notificationsRef.current;
       const newUnread = data.unreadNotifications.filter(
-        (newNotif) => !notifications.unreadNotifications.some(
+        (newNotif) => !previous.unreadNotifications.some(
           (oldNotif) => oldNotif.id === newNotif.id
         )
       );
@@ -92,7 +102,7 @@ export default function HeaderLinks(props) {
     } catch (error) {
       console.error('Error fetching notifications:', error);
     }
-  }, [notifications.unreadNotifications, toast]);
+  }, [toast]);
 
   // Initial fetch and polling
   useEffect(() => {
