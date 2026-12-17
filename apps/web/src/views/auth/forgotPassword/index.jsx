@@ -101,7 +101,9 @@ function SignIn() {
       const resendData = await resendResponse.json();
       console.log("resendData = ", resendData)
       
-      if (resendData.message === 'OTP sent successfully') {
+      // The API intentionally returns the same generic success response for
+      // existing and unknown accounts, so rely on the success flag.
+      if (resendData.success === true) {
         toast({
           title: 'Username Verification Successful!',
           description: 'Sending OTP code to your email',

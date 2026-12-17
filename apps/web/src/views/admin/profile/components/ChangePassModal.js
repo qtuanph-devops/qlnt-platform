@@ -118,7 +118,7 @@ const ChangePassModal = ({ isOpen, onClose, mode, userData, onSubmit, error }) =
               </FormControl>
                               {error && (
                                 <Box ms="4px" mb="8px">
-                                  {error.map((errMsg, index) => (
+                                  {(Array.isArray(error) ? error : [error]).map((errMsg, index) => (
                                     <Text
                                       key={index}
                                       fontSize="sm"

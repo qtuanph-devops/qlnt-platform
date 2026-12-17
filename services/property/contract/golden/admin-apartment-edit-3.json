@@ -1,0 +1,15 @@
+{
+  "id": 3,
+  "apartmentNumber": "A0003",
+  "roomNumber": "201",
+  "floor": 2,
+  "area": 45.0,
+  "status": "OCCUPIED",
+  "isActive": true,
+  "billIds": [],
+  "residentIds": [
+    102,
+    103
+  ],
+  "type": "STANDARD"
+}

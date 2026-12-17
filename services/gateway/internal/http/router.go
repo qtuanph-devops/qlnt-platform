@@ -1,0 +1,57 @@
+// Package httpapi wires the gateway middleware and HTTP routes.
+package httpapi
+
+import (
+	"log/slog"
+	"net/http"
+
+	"github.com/gin-gonic/gin"
+
+	"github.com/qtuanph-devops/qlnt-platform/services/gateway/internal/config"
+	"github.com/qtuanph-devops/qlnt-platform/services/go-common/httpx"
+	"github.com/qtuanph-devops/qlnt-platform/services/go-common/middleware"
+)
+
+// Dependencies are the runtime dependencies required by the HTTP layer.
+type Dependencies struct {
+	Config   *config.Config
+	Logger   *slog.Logger
+	Upstream http.Handler
+}
+
+// NewRouter builds the Gin engine with platform middleware and the proxy fallback.
+func NewRouter(deps Dependencies) *gin.Engine {
+	logger := deps.Logger
+	if logger == nil {
+		logger = slog.Default()
+	}
+
+	router := gin.New()
+	router.Use(middleware.RequestID())
+	router.Use(middleware.Recovery(logger))
+	router.Use(middleware.CORS(deps.Config.CORSAllowedOrigins))
+
+	// The gateway owns these endpoints. Upstream health and readiness paths are
+	// deliberately never proxied.
+	router.GET("/healthz", func(c *gin.Context) {
+		c.JSON(http.StatusOK, gin.H{"status": "ok"})
+	})
+	router.GET("/readyz", func(c *gin.Context) {
+		if deps.Upstream == nil {
+			httpx.AbortWithError(c, http.StatusServiceUnavailable, "not ready")
+			return
+		}
+		c.JSON(http.StatusOK, gin.H{"status": "ok"})
+	})
+
+	router.NoRoute(func(c *gin.Context) {
+		// RequestID middleware generates the ID when the client omitted it;
+		// copy it onto the inbound request so the proxy forwards it upstream.
+		if requestID := c.GetString(middleware.ContextKeyRequestID); requestID != "" {
+			c.Request.Header.Set(middleware.HeaderRequestID, requestID)
+		}
+		deps.Upstream.ServeHTTP(c.Writer, c.Request)
+	})
+
+	return router
+}
