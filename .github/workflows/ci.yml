@@ -22,10 +22,11 @@ jobs:
     outputs:
       web: ${{ steps.filter.outputs.web }}
       ci: ${{ steps.filter.outputs.ci }}
-      services: ${{ steps.services.outputs.changes }}
-      services_verify: ${{ (steps.filter.outputs.ci == 'true' || github.event_name == 'workflow_dispatch') && '["gateway","bff","identity","property","billing","notification","reporting"]' || steps.services.outputs.changes }}
+      services: ${{ (steps.filter.outputs.ci == 'true' || github.event_name == 'workflow_dispatch') && '["gateway","bff","identity","property","billing","notification","reporting"]' || steps.services.outputs.changes }}
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
       - uses: dorny/paths-filter@v4
         id: filter
         with:
@@ -58,13 +59,13 @@ jobs:
   services:
     name: ${{ matrix.service }} - verify
     needs: changes
-    if: needs.changes.outputs.services_verify != '[]'
+    if: needs.changes.outputs.services != '[]'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
-        service: ${{ fromJson(needs.changes.outputs.services_verify) }}
+        service: ${{ fromJson(needs.changes.outputs.services) }}
     defaults:
       run:
         working-directory: services/${{ matrix.service }}
