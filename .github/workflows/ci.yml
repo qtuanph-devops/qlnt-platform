@@ -202,6 +202,26 @@ jobs:
           cache-from: type=gha,scope=web
           cache-to: type=gha,scope=web,mode=max
 
+  ci-status:
+    name: Platform CI
+    needs: [changes, services, web, docker-services, docker-web]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check required jobs
+        run: |
+          for r in \
+            "${{ needs.changes.result }}" \
+            "${{ needs.services.result }}" \
+            "${{ needs.web.result }}" \
+            "${{ needs.docker-services.result }}" \
+            "${{ needs.docker-web.result }}"; do
+            if [[ "$r" != "success" && "$r" != "skipped" ]]; then
+              echo "Job failed or cancelled: $r"
+              exit 1
+            fi
+          done
+
   update-deployment:
     name: Update Helm image tags
     needs: [changes, services, web, docker-services, docker-web]
