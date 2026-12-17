@@ -13,7 +13,7 @@ Thư mục này chứa backend services. Mỗi service là một project độc 
 | `property` | Go 1.25, Gin, PostgreSQL | `8080` | Đã migrate — Căn hộ, tầng, cư trú |
 | `billing` | Go 1.25, Gin, PostgreSQL | `8081` | Đã migrate — Hóa đơn, đơn giá, điện nước, outbox |
 | `notification` | Go 1.25, Gin, PostgreSQL | `8084` | Đã migrate — Thông báo & outbox consumer |
-| `reporting` | — | — | Placeholder, chưa migrate |
+| `reporting` | Go 1.25, Gin | `8083` | Đã migrate — Báo cáo tổng hợp & xuất XLSX (bills, apartments, users) |
 
 ## Nguyên tắc
 

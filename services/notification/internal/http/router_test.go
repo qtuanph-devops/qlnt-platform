@@ -114,6 +114,7 @@ func TestRoutesRegistered(t *testing.T) {
 		"GET /api/admin/notifications/manual":         false,
 		"POST /api/admin/notifications/prepare-batch": false,
 		"POST /api/admin/notifications/batch/send":    false,
+		"POST /api/admin/users/batch/notify":          false,
 		"GET /api/notifications/check":                false,
 		"POST /api/notifications/mark-as-read":        false,
 		"PUT /api/notifications/mark-as-read/:id":     false,
@@ -169,6 +170,7 @@ func TestAllAdminRoutesEnforceRoleMatrix(t *testing.T) {
 		{name: "manual-list", method: http.MethodGet, path: "/api/admin/notifications/manual"},
 		{name: "prepare-batch", method: http.MethodPost, path: "/api/admin/notifications/prepare-batch", body: `[1]`},
 		{name: "batch-send", method: http.MethodPost, path: "/api/admin/notifications/batch/send", body: `{"message":"hello"}`},
+		{name: "users-batch-notify", method: http.MethodPost, path: "/api/admin/users/batch/notify", body: `{"ids":[1,2],"message":"hello"}`},
 	}
 	for _, testCase := range cases {
 		t.Run(testCase.name, func(t *testing.T) {

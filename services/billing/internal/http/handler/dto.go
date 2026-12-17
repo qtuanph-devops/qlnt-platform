@@ -70,6 +70,15 @@ type ManualPaymentRequest struct {
 	ConfirmedBy string `json:"confirmedBy"`
 }
 
+// ProcessPaymentRequest is the body of POST /api/payments/process.
+type ProcessPaymentRequest struct {
+	BillID        *int64 `json:"billId"`
+	ID            *int64 `json:"id"`
+	PaymentMethod string `json:"paymentMethod"`
+	Note          string `json:"note"`
+	Reference     string `json:"reference"`
+}
+
 func toBillFullResponse(bill domain.Bill) BillFullResponse {
 	return BillFullResponse{
 		ID:                   bill.ID,

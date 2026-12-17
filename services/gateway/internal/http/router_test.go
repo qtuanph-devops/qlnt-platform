@@ -179,5 +179,6 @@ func upstreamsFor(t *testing.T, rawURL string) proxy.Upstreams {
 		proxy.Billing:      base,
 		proxy.Notification: base,
 		proxy.BFF:          base,
+		proxy.Reporting:    base,
 	}
 }

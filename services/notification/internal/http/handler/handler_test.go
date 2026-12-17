@@ -552,3 +552,45 @@ func TestInternalCreateMapsStoreErrorTo500(t *testing.T) {
 		t.Fatalf("status = %d", recorder.Code)
 	}
 }
+
+func TestAdminBatchNotifyUsers(t *testing.T) {
+	service := &fakeAdminService{
+		sendResult: domain.SendManualResult{
+			ResidentCount: 2,
+			FailedUsers:   map[string]string{"99": "user not found"},
+		},
+	}
+	handler := NewAdminHandler(service, testLogger())
+
+	recorder := perform(t, http.MethodPost, "/api/admin/users/batch/notify", `{"ids":[7,8,99],"message":"Maintenance"}`,
+		func(router *gin.Engine) {
+			router.POST("/api/admin/users/batch/notify", handler.BatchNotifyUsers)
+		})
+
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("status = %d, body = %s", recorder.Code, recorder.Body.String())
+	}
+	if !reflect.DeepEqual(service.lastSendInput.UserIDs, []int64{7, 8, 99}) {
+		t.Fatalf("userIDs = %v, want [7 8 99]", service.lastSendInput.UserIDs)
+	}
+	if service.lastSendInput.Message != "Maintenance" {
+		t.Fatalf("message = %q, want Maintenance", service.lastSendInput.Message)
+	}
+	body := decodeJSON[struct {
+		Success       bool              `json:"success"`
+		NotifiedCount int               `json:"notifiedCount"`
+		FailedCount   int               `json:"failedCount"`
+		FailedUsers   map[string]string `json:"failedUsers"`
+	}](t, recorder)
+	if !body.Success || body.NotifiedCount != 2 || body.FailedCount != 1 || body.FailedUsers["99"] != "user not found" {
+		t.Fatalf("unexpected body: %+v", body)
+	}
+
+	invalidRec := perform(t, http.MethodPost, "/api/admin/users/batch/notify", `{`,
+		func(router *gin.Engine) {
+			router.POST("/api/admin/users/batch/notify", handler.BatchNotifyUsers)
+		})
+	if invalidRec.Code != http.StatusBadRequest {
+		t.Fatalf("invalid json status = %d, want 400", invalidRec.Code)
+	}
+}

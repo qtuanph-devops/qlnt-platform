@@ -45,6 +45,11 @@ type batchSendRequest struct {
 	Message string `json:"message"`
 }
 
+type batchNotifyUsersRequest struct {
+	IDs     []int64 `json:"ids"`
+	Message string  `json:"message"`
+}
+
 // Send handles POST /api/admin/send-noti.
 func (h *AdminHandler) Send(c *gin.Context) {
 	var request sendNotificationRequest
@@ -131,4 +136,33 @@ func (h *AdminHandler) SendBatch(c *gin.Context) {
 		FailedCount:  len(failedUsers),
 		Message:      "Gửi thông báo hoàn tất",
 	})
+}
+
+// BatchNotifyUsers handles POST /api/admin/users/batch/notify.
+func (h *AdminHandler) BatchNotifyUsers(c *gin.Context) {
+	var request batchNotifyUsersRequest
+	if err := c.ShouldBindJSON(&request); err != nil {
+		httpx.AbortWithError(c, http.StatusBadRequest, "Dữ liệu gửi thông báo không hợp lệ")
+		return
+	}
+
+	result, err := h.service.SendManual(c.Request.Context(), domain.SendManualInput{
+		UserIDs: request.IDs,
+		Message: request.Message,
+	})
+	if err != nil {
+		writeServiceError(c, h.logger, err)
+		return
+	}
+
+	response := gin.H{
+		"success":       true,
+		"notifiedCount": result.ResidentCount,
+		"message":       fmt.Sprintf("Đã gửi thông báo đến %d cư dân", result.ResidentCount),
+	}
+	if len(result.FailedUsers) > 0 {
+		response["failedUsers"] = result.FailedUsers
+		response["failedCount"] = len(result.FailedUsers)
+	}
+	c.JSON(http.StatusOK, response)
 }

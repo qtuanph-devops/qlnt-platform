@@ -90,4 +90,5 @@ func setValidUpstreams(t *testing.T, identityURL string) {
 	t.Setenv("BILLING_URL", "http://billing:8081")
 	t.Setenv("NOTIFICATION_URL", "http://notification:8084")
 	t.Setenv("BFF_URL", "http://bff:8085")
+	t.Setenv("REPORTING_URL", "http://reporting:8083")
 }

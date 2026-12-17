@@ -91,6 +91,7 @@ func NewRouter(deps Dependencies) *gin.Engine {
 
 		api.GET("/utility-bills", middleware.RequireRole("ROLE_ADMIN"), utilityHandler.Overview)
 		api.POST("/utility-bills/generate", middleware.RequireRole("ROLE_ADMIN"), utilityHandler.Generate)
+		api.POST("/payments/process", billHandler.ProcessPayment)
 	}
 
 	admin := router.Group("/api/admin")
@@ -111,6 +112,7 @@ func NewRouter(deps Dependencies) *gin.Engine {
 	{
 		bills := internal.Group("/bills")
 		bills.POST("/first-occupancy", internalHandler.FirstOccupancy)
+		bills.GET("/all", internalHandler.ListAll)
 		bills.GET("", internalHandler.ListByApartment)
 		bills.GET("/by-reference/:code", internalHandler.ByReference)
 		bills.GET("/:id", internalHandler.Get)

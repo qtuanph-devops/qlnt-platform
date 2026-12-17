@@ -18,6 +18,7 @@ const (
 	Billing      Service = "billing"
 	Notification Service = "notification"
 	BFF          Service = "bff"
+	Reporting    Service = "reporting"
 )
 
 // Upstreams maps every routable service to its base URL.
@@ -164,6 +165,7 @@ func StandardRoutes() []Route {
 		getExact("/api/admin/users", Identity),
 		getPrefix("/api/admin/users/edit", Identity),
 		getPrefix("/api/admin/users/resident-info", Identity),
+		postExact("/api/admin/users/batch/notify", Notification),
 		postPrefix("/api/admin/users", BFF),
 
 		anyPrefix("/api/apartments", Property),
@@ -173,7 +175,7 @@ func StandardRoutes() []Route {
 		anyPrefix("/api/admin/bills", Billing),
 		anyPrefix("/api/fee-units", Billing),
 		anyPrefix("/api/utility-bills", Billing),
-		anyExact("/api/admin/export/bills", Billing),
+		anyPrefix("/api/payments", Billing),
 
 		anyExact("/api/admin/send-noti", Notification),
 		anyPrefix("/api/admin/notifications", Notification),
@@ -181,7 +183,11 @@ func StandardRoutes() []Route {
 
 		anyExact("/api/user/apartment-detail", BFF),
 		anyPrefix("/api/residents", BFF),
-		anyExact("/api/export/users", BFF),
+
+		anyPrefix("/api/reports", Reporting),
+		anyExact("/api/admin/export/bills", Reporting),
+		anyExact("/api/export/apartments", Reporting),
+		anyExact("/api/export/users", Reporting),
 	}
 }
 
@@ -203,4 +209,8 @@ func getExact(path string, service Service) Route {
 
 func postPrefix(path string, service Service) Route {
 	return Route{Method: http.MethodPost, Path: path, Match: MatchPrefix, Service: service}
+}
+
+func postExact(path string, service Service) Route {
+	return Route{Method: http.MethodPost, Path: path, Match: MatchExact, Service: service}
 }

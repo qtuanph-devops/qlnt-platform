@@ -110,6 +110,59 @@ func (h *BillHandler) Delete(c *gin.Context) {
 	})
 }
 
+// ProcessPayment handles POST /api/payments/process.
+func (h *BillHandler) ProcessPayment(c *gin.Context) {
+	var request ProcessPaymentRequest
+	if err := c.ShouldBindJSON(&request); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"message": "Invalid payment request"})
+		return
+	}
+
+	var billID int64
+	switch {
+	case request.BillID != nil:
+		billID = *request.BillID
+	case request.ID != nil:
+		billID = *request.ID
+	}
+	if billID <= 0 {
+		c.JSON(http.StatusBadRequest, gin.H{"message": "Invalid billId"})
+		return
+	}
+
+	var (
+		bill *domain.Bill
+		err  error
+	)
+	if c.GetString(middleware.ContextKeyRole) == "ROLE_ADMIN" {
+		confirmedBy := c.GetString(middleware.ContextKeySubject)
+		idempotencyKey := strings.TrimSpace(c.GetHeader("Idempotency-Key"))
+		if idempotencyKey == "" {
+			idempotencyKey = strings.TrimSpace(request.Reference)
+		}
+		bill, err = h.service.ConfirmPayment(c.Request.Context(), billID, confirmedBy, idempotencyKey)
+	} else {
+		bill, err = h.service.MarkPaid(c.Request.Context(), billID)
+	}
+	if err != nil {
+		switch {
+		case errors.Is(err, domain.ErrNotFound):
+			c.JSON(http.StatusNotFound, gin.H{"message": "Bill not found"})
+		case errors.Is(err, domain.ErrAlreadyPaid):
+			c.JSON(http.StatusConflict, gin.H{"message": "Bill is already paid"})
+		default:
+			writeServiceError(c, h.logger, err)
+		}
+		return
+	}
+
+	c.JSON(http.StatusOK, gin.H{
+		"success": true,
+		"message": "Payment submitted successfully",
+		"bill":    toBillFullResponse(*bill),
+	})
+}
+
 // AdminBillHandler serves /api/admin/bills.
 type AdminBillHandler struct {
 	service *domain.Service
@@ -281,6 +334,16 @@ func (h *InternalBillHandler) FirstOccupancy(c *gin.Context) {
 		"created":   result.Created,
 		"bills":     toBillFullResponses(result.Bills),
 	})
+}
+
+// ListAll handles GET /internal/v1/bills/all.
+func (h *InternalBillHandler) ListAll(c *gin.Context) {
+	bills, err := h.service.List(c.Request.Context())
+	if err != nil {
+		writeInternalError(c, h.logger, err)
+		return
+	}
+	c.JSON(http.StatusOK, toBillFullResponses(bills))
 }
 
 // ListByApartment handles GET /internal/v1/bills?apartmentNumber=&status=.

@@ -280,6 +280,7 @@ func TestHandlerBypassesEnvironmentProxyForInternalUpstream(t *testing.T) {
 		Billing:      base,
 		Notification: base,
 		BFF:          base,
+		Reporting:    base,
 	}, time.Second, discardLogger())
 	if err != nil {
 		t.Fatalf("NewHandler() error = %v", err)
@@ -307,6 +308,7 @@ func upstreamsFor(rawURL string) Upstreams {
 		Billing:      base,
 		Notification: base,
 		BFF:          base,
+		Reporting:    base,
 	}
 }
 

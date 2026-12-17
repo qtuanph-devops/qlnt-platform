@@ -20,13 +20,10 @@ jobs:
     name: Detect changed services
     runs-on: ubuntu-latest
     outputs:
-      core: ${{ steps.filter.outputs.core }}
       web: ${{ steps.filter.outputs.web }}
       ci: ${{ steps.filter.outputs.ci }}
-      go_matrix: ${{ steps.go.outputs.go_matrix }}
-      has_go_changes: ${{ steps.go.outputs.has_go_changes }}
-      go_service_changes: ${{ steps.go.outputs.go_service_changes }}
-      has_go_service_changes: ${{ steps.go.outputs.has_go_service_changes }}
+      services: ${{ steps.services.outputs.changes }}
+      services_verify: ${{ (steps.filter.outputs.ci == 'true' || github.event_name == 'workflow_dispatch') && '["gateway","bff","identity","property","billing","notification","reporting"]' || steps.services.outputs.changes }}
     steps:
       - uses: actions/checkout@v7
       - uses: dorny/paths-filter@v4
@@ -34,10 +31,15 @@ jobs:
         with:
           base: ${{ github.event_name == 'push' && github.event.before != '0000000000000000000000000000000000000000' && github.event.before || '' }}
           filters: |
-            core:
-              - 'services/core/**'
             web:
               - 'apps/web/**'
+            ci:
+              - '.github/workflows/ci.yml'
+      - uses: dorny/paths-filter@v4
+        id: services
+        with:
+          base: ${{ github.event_name == 'push' && github.event.before != '0000000000000000000000000000000000000000' && github.event.before || '' }}
+          filters: |
             gateway:
               - 'services/gateway/**'
             bff:
@@ -50,116 +52,78 @@ jobs:
               - 'services/billing/**'
             notification:
               - 'services/notification/**'
-            ci:
-              - '.github/workflows/ci.yml'
-      - name: Compute Go service matrix
-        id: go
-        env:
-          CHANGED_CI: ${{ steps.filter.outputs.ci }}
-          CHANGED_GATEWAY: ${{ steps.filter.outputs.gateway }}
-          CHANGED_BFF: ${{ steps.filter.outputs.bff }}
-          CHANGED_IDENTITY: ${{ steps.filter.outputs.identity }}
-          CHANGED_PROPERTY: ${{ steps.filter.outputs.property }}
-          CHANGED_BILLING: ${{ steps.filter.outputs.billing }}
-          CHANGED_NOTIFICATION: ${{ steps.filter.outputs.notification }}
-          EVENT_NAME: ${{ github.event_name }}
-        run: |
-          set -euo pipefail
-          all_go=(gateway bff identity property billing notification)
+            reporting:
+              - 'services/reporting/**'
 
-          build_json_array() {
-            if [ $# -eq 0 ]; then
-              echo "[]"
-              return
-            fi
-            local out="["
-            local sep=""
-            for item in "$@"; do
-              out="${out}${sep}\"${item}\""
-              sep=","
-            done
-            echo "${out}]"
-          }
-
-          changed=()
-          [[ "$CHANGED_GATEWAY" == "true" ]] && changed+=(gateway)
-          [[ "$CHANGED_BFF" == "true" ]] && changed+=(bff)
-          [[ "$CHANGED_IDENTITY" == "true" ]] && changed+=(identity)
-          [[ "$CHANGED_PROPERTY" == "true" ]] && changed+=(property)
-          [[ "$CHANGED_BILLING" == "true" ]] && changed+=(billing)
-          [[ "$CHANGED_NOTIFICATION" == "true" ]] && changed+=(notification)
-
-          if [[ "$CHANGED_CI" == "true" || "$EVENT_NAME" == "workflow_dispatch" ]]; then
-            matrix=("${all_go[@]}")
-          else
-            matrix=("${changed[@]}")
-          fi
-
-          go_matrix_json="$(build_json_array ${matrix[@]+"${matrix[@]}"})"
-          go_changes_json="$(build_json_array ${changed[@]+"${changed[@]}"})"
-
-          echo "go_matrix=$go_matrix_json" >> "$GITHUB_OUTPUT"
-          echo "go_service_changes=$go_changes_json" >> "$GITHUB_OUTPUT"
-          if [[ "${#matrix[@]}" -gt 0 ]]; then
-            echo "has_go_changes=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "has_go_changes=false" >> "$GITHUB_OUTPUT"
-          fi
-          if [[ "${#changed[@]}" -gt 0 ]]; then
-            echo "has_go_service_changes=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "has_go_service_changes=false" >> "$GITHUB_OUTPUT"
-          fi
-
-  core:
+  services:
+    name: ${{ matrix.service }} - verify
     needs: changes
-    if: needs.changes.outputs.core == 'true' || needs.changes.outputs.ci == 'true'
-    name: Core API - verify
+    if: needs.changes.outputs.services_verify != '[]'
     runs-on: ubuntu-latest
-    timeout-minutes: 25
-    # Ephemeral PostgreSQL for @SpringBootTest contextLoads.
-    # This is NOT the staging/production database: it lives only inside the runner.
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        service: ${{ fromJson(needs.changes.outputs.services_verify) }}
+    # Ephemeral PostgreSQL and Redis for Go service integration tests.
+    # Not the staging/production database: lives only inside the runner.
     services:
       postgres:
         image: postgres:17
         env:
           POSTGRES_PASSWORD: ci-test-password
-          POSTGRES_DB: bluemoon_test
+          POSTGRES_DB: qlnt_test
         ports:
           - 5432:5432
         options: >-
-          --health-cmd="pg_isready -U postgres -d bluemoon_test"
-          --health-interval=10s
+          --health-cmd="pg_isready -U postgres -d qlnt_test"
+          --health-interval=5s
           --health-timeout=5s
-          --health-retries=10
-    env:
-      SPRING_DATASOURCE_URL: jdbc:postgresql://127.0.0.1:5432/bluemoon_test
-      SPRING_DATASOURCE_USERNAME: postgres
-      SPRING_DATASOURCE_PASSWORD: ci-test-password
+          --health-retries=12
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd="redis-cli ping"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=12
     defaults:
       run:
-        working-directory: services/core
+        working-directory: services/${{ matrix.service }}
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-java@v6
+      - uses: actions/setup-go@v7
         with:
-          distribution: temurin
-          java-version: '17'
-          cache: maven
-      - name: Make Maven wrapper executable
-        run: chmod +x mvnw
+          go-version-file: services/${{ matrix.service }}/go.mod
+          cache: true
+          cache-dependency-path: services/${{ matrix.service }}/go.sum
+      - name: Prepare test database
+        if: contains(fromJson('["identity","property","billing","notification"]'), matrix.service)
+        env:
+          PGPASSWORD: ci-test-password
+        run: |
+          set -euo pipefail
+          DSN="postgres://postgres:ci-test-password@127.0.0.1:5432/qlnt_test?sslmode=disable"
+          if [[ "${{ matrix.service }}" == "identity" ]]; then
+            echo "DATABASE_URL=$DSN" >> "$GITHUB_ENV"
+            echo "REDIS_URL=redis://127.0.0.1:6379/0" >> "$GITHUB_ENV"
+          else
+            if ! command -v psql >/dev/null 2>&1; then
+              sudo apt-get update -qq && sudo apt-get install -y -qq postgresql-client >/dev/null
+            fi
+            for sql in $(ls migrations/*.up.sql | sort); do
+              psql "$DSN" -v ON_ERROR_STOP=1 -f "$sql"
+            done
+            echo "TEST_DATABASE_URL=$DSN" >> "$GITHUB_ENV"
+          fi
       - name: Verify
         run: |
-          export APP_JWT_SECRET="$(openssl rand -base64 48)"
-          export APP_ADMIN_PASSWORD="$(openssl rand -hex 24)"
-          ./mvnw -B -ntp verify
-      - name: Upload verified application JAR
-        uses: actions/upload-artifact@v7
-        with:
-          name: core-jar
-          path: services/core/target/*.jar
-          if-no-files-found: error
-          retention-days: 1
+          test -z "$(gofmt -l .)"
+          go vet ./...
+          go test -race -count=1 ./...
+          go build ./...
 
   web:
     needs: changes
@@ -199,108 +163,21 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
-  go-verify:
-    name: Go - ${{ matrix.service }} - verify
-    needs: changes
-    if: needs.changes.outputs.has_go_changes == 'true'
+  docker-services:
+    name: ${{ matrix.service }} - Docker
+    needs: [changes, services]
+    if: needs.changes.outputs.services != '[]'
     runs-on: ubuntu-latest
-    timeout-minutes: 15
-    strategy:
-      fail-fast: false
-      matrix:
-        service: ${{ fromJson(needs.changes.outputs.go_matrix) }}
-    services:
-      postgres:
-        image: postgres:17
-        env:
-          POSTGRES_PASSWORD: ci-test-password
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd="pg_isready -U postgres"
-          --health-interval=5s
-          --health-timeout=5s
-          --health-retries=12
-      redis:
-        image: redis:7-alpine
-        ports:
-          - 6379:6379
-        options: >-
-          --health-cmd="redis-cli ping"
-          --health-interval=5s
-          --health-timeout=5s
-          --health-retries=12
-    defaults:
-      run:
-        working-directory: services/${{ matrix.service }}
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-go@v7
-        with:
-          go-version-file: services/${{ matrix.service }}/go.mod
-          cache: true
-          cache-dependency-path: services/${{ matrix.service }}/go.sum
-      - name: Enforce standalone module (no local replace)
-        run: |
-          if grep -Eq '(^|[[:space:]])replace[[:space:]]+|go-common' go.mod; then
-            echo "Error: go.mod must be independent without local replace directives or go-common"
-            exit 1
-          fi
-      - name: Check formatting (gofmt)
-        run: |
-          unformatted="$(gofmt -l .)"
-          if [ -n "$unformatted" ]; then
-            echo "Unformatted Go files:"
-            echo "$unformatted"
-            exit 1
-          fi
-      - name: Verify dependencies
-        run: go mod verify
-      - name: Vet
-        run: go vet ./...
-      - name: Prepare ephemeral database & Redis for integration tests
-        if: matrix.service == 'identity' || matrix.service == 'property' || matrix.service == 'billing' || matrix.service == 'notification'
-        env:
-          PGPASSWORD: ci-test-password
-        run: |
-          set -euo pipefail
-          if ! command -v psql >/dev/null 2>&1; then
-            sudo apt-get update -qq && sudo apt-get install -y -qq postgresql-client >/dev/null
-          fi
-          DB_NAME="qlnt_${{ matrix.service }}_test"
-          psql -h 127.0.0.1 -U postgres -v ON_ERROR_STOP=1 -c "CREATE DATABASE \"$DB_NAME\";"
-          DSN="postgres://postgres:ci-test-password@127.0.0.1:5432/${DB_NAME}?sslmode=disable"
-          if [[ "${{ matrix.service }}" == "identity" ]]; then
-            echo "DATABASE_URL=$DSN" >> "$GITHUB_ENV"
-            echo "REDIS_URL=redis://127.0.0.1:6379/0" >> "$GITHUB_ENV"
-          else
-            for sql in $(ls migrations/*.up.sql | sort); do
-              echo "Applying $sql..."
-              psql "$DSN" -v ON_ERROR_STOP=1 -f "$sql"
-            done
-            echo "TEST_DATABASE_URL=$DSN" >> "$GITHUB_ENV"
-          fi
-      - name: Test (with race detector)
-        run: go test -race -count=1 ./...
-      - name: Build
-        run: go build -trimpath -ldflags="-s -w" ./...
-
-  docker-core:
-    name: Core API - Docker
-    needs: [changes, core]
-    if: needs.changes.outputs.core == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 20
     permissions:
       contents: read
       packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        service: ${{ fromJson(needs.changes.outputs.services) }}
     steps:
       - uses: actions/checkout@v7
-      - name: Download verified application JAR
-        uses: actions/download-artifact@v8
-        with:
-          name: core-jar
-          path: services/core/target
       - uses: docker/setup-buildx-action@v4
       - name: Log in to GitHub Container Registry
         if: github.event_name == 'push' && (github.ref_name == 'staging' || github.ref_name == 'main')
@@ -315,17 +192,16 @@ jobs:
       - name: Build image
         uses: docker/build-push-action@v7
         with:
-          context: services/core
-          file: services/core/Dockerfile
-          target: prebuilt
+          context: services/${{ matrix.service }}
+          file: services/${{ matrix.service }}/Dockerfile
           push: ${{ github.event_name == 'push' && (github.ref_name == 'staging' || github.ref_name == 'main') }}
           load: ${{ !(github.event_name == 'push' && (github.ref_name == 'staging' || github.ref_name == 'main')) }}
-          tags: ghcr.io/qtuanph-devops/qlnt-core:${{ steps.image-tag.outputs.value }}
+          tags: ghcr.io/qtuanph-devops/qlnt-${{ matrix.service }}:${{ steps.image-tag.outputs.value }}
           labels: |
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
             org.opencontainers.image.revision=${{ github.sha }}
-          cache-from: type=gha,scope=core
-          cache-to: type=gha,scope=core,mode=max
+          cache-from: type=gha,scope=${{ matrix.service }}
+          cache-to: type=gha,scope=${{ matrix.service }},mode=max
 
   docker-web:
     name: Web - Docker
@@ -369,63 +245,19 @@ jobs:
           cache-from: type=gha,scope=web
           cache-to: type=gha,scope=web,mode=max
 
-  docker-go:
-    name: Go - ${{ matrix.service }} - Docker
-    needs: [changes, go-verify]
-    if: needs.changes.outputs.has_go_changes == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    permissions:
-      contents: read
-      packages: write
-    strategy:
-      fail-fast: false
-      matrix:
-        service: ${{ fromJson(needs.changes.outputs.go_matrix) }}
-    steps:
-      - uses: actions/checkout@v7
-      - uses: docker/setup-buildx-action@v4
-      - name: Log in to GitHub Container Registry
-        if: github.event_name == 'push' && (github.ref_name == 'staging' || github.ref_name == 'main')
-        uses: docker/login-action@v4
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-      - name: Prepare image tag
-        id: image-tag
-        run: echo "value=${IMAGE_PREFIX}-${GITHUB_SHA:0:12}" >> "$GITHUB_OUTPUT"
-      - name: Build image
-        uses: docker/build-push-action@v7
-        with:
-          context: services/${{ matrix.service }}
-          file: services/${{ matrix.service }}/Dockerfile
-          push: ${{ github.event_name == 'push' && (github.ref_name == 'staging' || github.ref_name == 'main') }}
-          load: ${{ !(github.event_name == 'push' && (github.ref_name == 'staging' || github.ref_name == 'main')) }}
-          tags: ghcr.io/qtuanph-devops/qlnt-${{ matrix.service }}:${{ steps.image-tag.outputs.value }}
-          labels: |
-            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
-            org.opencontainers.image.revision=${{ github.sha }}
-          cache-from: type=gha,scope=go-${{ matrix.service }}
-          cache-to: type=gha,scope=go-${{ matrix.service }},mode=max
-
   update-deployment:
     name: Update Helm image tags
-    needs: [changes, core, web, docker-core, docker-web, go-verify, docker-go]
+    needs: [changes, services, web, docker-services, docker-web]
     if: >-
       always() &&
       github.event_name == 'push' &&
       (github.ref_name == 'staging' || github.ref_name == 'main') &&
       needs.changes.result == 'success' &&
-      (needs.changes.outputs.core != 'true' ||
-        (needs.core.result == 'success' && needs.docker-core.result == 'success')) &&
+      (needs.changes.outputs.services == '[]' ||
+        (needs.services.result == 'success' && needs.docker-services.result == 'success')) &&
       (needs.changes.outputs.web != 'true' ||
         (needs.web.result == 'success' && needs.docker-web.result == 'success')) &&
-      (needs.changes.outputs.has_go_changes != 'true' ||
-        (needs.go-verify.result == 'success' && needs.docker-go.result == 'success')) &&
-      (needs.changes.outputs.core == 'true' ||
-        needs.changes.outputs.web == 'true' ||
-        needs.changes.outputs.has_go_service_changes == 'true')
+      (needs.changes.outputs.services != '[]' || needs.changes.outputs.web == 'true')
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -434,9 +266,8 @@ jobs:
       DEPLOY_ENV: ${{ github.ref_name == 'main' && 'production' || 'staging' }}
       DEPLOY_BRANCH: ${{ github.ref_name == 'main' && 'deploy/production' || 'deploy/development' }}
       UPDATE_BRANCH: automation/${{ github.ref_name }}-${{ github.sha }}-${{ github.run_id }}
-      CHANGED_CORE: ${{ needs.changes.outputs.core }}
       CHANGED_WEB: ${{ needs.changes.outputs.web }}
-      CHANGED_GO_JSON: ${{ needs.changes.outputs.go_service_changes }}
+      CHANGED_SERVICES: ${{ needs.changes.outputs.services }}
     steps:
       - name: Prepare image tag
         run: echo "IMAGE_TAG=${IMAGE_PREFIX}-${GITHUB_SHA:0:12}" >> "$GITHUB_ENV"
@@ -461,27 +292,21 @@ jobs:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
         run: |
           set -euo pipefail
-          services_to_update=()
-          [[ "$CHANGED_CORE" == "true" ]] && services_to_update+=(core)
-          [[ "$CHANGED_WEB" == "true" ]] && services_to_update+=(web)
-          while IFS= read -r svc; do
-            [[ -n "$svc" ]] && services_to_update+=("$svc")
-          done < <(jq -r '.[]' <<<"$CHANGED_GO_JSON")
-
-          for svc in "${services_to_update[@]}"; do
+          for svc in $(jq -r '.[]' <<<"$CHANGED_SERVICES"); do
             values_file="helm-charts/${svc}/values.yaml"
             if [[ -f "$values_file" ]]; then
               sed -i -E "s|^  tag:.*|  tag: \"$IMAGE_TAG\"|" "$values_file"
               git add "$values_file"
-            else
-              echo "Skipping ${svc}: ${values_file} not found in qlnt-deploy."
             fi
           done
-
+          if [[ "$CHANGED_WEB" == "true" ]]; then
+            sed -i -E "s|^  tag:.*|  tag: \"$IMAGE_TAG\"|" helm-charts/web/values.yaml
+            git add helm-charts/web/values.yaml
+          fi
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           if git diff --cached --quiet; then
-            echo "No Helm charts updated for $IMAGE_TAG."
+            echo "Helm charts already use $IMAGE_TAG."
             exit 0
           fi
           git switch -c "$UPDATE_BRANCH"

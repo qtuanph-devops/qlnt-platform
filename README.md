@@ -25,12 +25,12 @@ qlnt-platform/
 │   ├── property/             # Go/Gin Apartments & Occupancy (độc lập, standalone Dockerfile)
 │   ├── billing/              # Go/Gin Bills, Fee Units & Ledger (độc lập, standalone Dockerfile)
 │   ├── notification/         # Go/Gin Notifications & Outbox Consumer (độc lập, standalone Dockerfile)
-│   └── reporting/            # placeholder, sẽ tách sau
+│   └── reporting/            # Go/Gin Reporting & XLSX Exports (độc lập, standalone Dockerfile)
 ├── .github/workflows/ci.yml  # CI cho monorepo
 └── README.md
 ```
 
-Mỗi microservice Go đều là một project độc lập hoàn toàn (có `go.mod`, `Dockerfile`, `.dockerignore`, tests riêng, không dùng chung code qua local `replace`). `services/reporting` hiện mới có README mô tả vai trò, chưa có code.
+Mỗi microservice Go đều là một project độc lập hoàn toàn (có `go.mod`, `Dockerfile`, `.dockerignore`, tests riêng, không dùng chung code qua local `replace`). Toàn bộ 7 microservice (`gateway`, `bff`, `identity`, `property`, `billing`, `notification`, `reporting`) đều đã được migrate sang Go 1.25 / Gin.
 
 ## Công nghệ
 
@@ -127,11 +127,9 @@ Khi tách microservice, nên chuyển sang Flyway/Liquibase.
 
 Workflow `.github/workflows/ci.yml`:
 
-- Chạy kiểm tra frontend/backend (`core`, `web`, và 6 Go services: `gateway`, `bff`, `identity`, `property`, `billing`, `notification`) trên `dev`, `staging`, `main` và pull request vào các nhánh này.
-- Chỉ chạy verify (`gofmt`, `go mod verify`, `go vet`, `go test -race` kèm PostgreSQL/Redis cho các service dùng DB, `go build`) và build Docker image độc lập cho các service có file thay đổi. Thay đổi workflow CI sẽ chạy verify tất cả các service đã migrate.
+- Chạy kiểm tra frontend/backend (`web` và 7 Go services: `gateway`, `bff`, `identity`, `property`, `billing`, `notification`, `reporting`) trên `dev`, `staging`, `main` và pull request vào các nhánh này.
+- Chỉ chạy verify (`gofmt`, `go vet`, `go test -race` kèm PostgreSQL/Redis cho các service dùng DB, `go build`) và build Docker image độc lập cho các service có file thay đổi. Thay đổi workflow CI sẽ chạy verify tất cả 7 Go services.
 - `dev` chỉ kiểm tra và build image CI-local.
-- Image core được đóng gói từ JAR đã qua `mvnw verify`, không build Maven lần
-  hai trong Docker.
 - Frontend được test/build một lần; chính artifact đã verify được đóng gói vào
   image qua cùng một Dockerfile. Frontend API URL trong verify và image giống nhau.
 - Push lên `staging` build/publish image với tag theo commit

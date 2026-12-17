@@ -75,6 +75,7 @@ func NewRouter(deps Dependencies) *gin.Engine {
 		admin.GET("/notifications/manual", adminHandler.ListManual)
 		admin.POST("/notifications/prepare-batch", adminHandler.PrepareBatch)
 		admin.POST("/notifications/batch/send", adminHandler.SendBatch)
+		admin.POST("/users/batch/notify", adminHandler.BatchNotifyUsers)
 	}
 
 	notifications := router.Group("/api/notifications")

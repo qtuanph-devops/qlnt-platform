@@ -43,6 +43,7 @@ func run() error {
 		proxy.Billing:      cfg.BillingURL,
 		proxy.Notification: cfg.NotificationURL,
 		proxy.BFF:          cfg.BFFURL,
+		proxy.Reporting:    cfg.ReportingURL,
 	}
 	handler, err := proxy.NewHandler(upstreams, cfg.GatewayTimeout, logger)
 	if err != nil {
@@ -82,6 +83,7 @@ func run() error {
 			"billing_url", cfg.BillingURL.Redacted(),
 			"notification_url", cfg.NotificationURL.Redacted(),
 			"bff_url", cfg.BFFURL.Redacted(),
+			"reporting_url", cfg.ReportingURL.Redacted(),
 		)
 		err := server.ListenAndServe()
 		if errors.Is(err, http.ErrServerClosed) {

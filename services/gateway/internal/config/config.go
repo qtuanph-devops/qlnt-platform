@@ -24,6 +24,7 @@ type Config struct {
 	BillingURL         *url.URL
 	NotificationURL    *url.URL
 	BFFURL             *url.URL
+	ReportingURL       *url.URL
 	GatewayTimeout     time.Duration
 }
 
@@ -56,6 +57,7 @@ func Load() (*Config, error) {
 		{env: "BILLING_URL", target: &cfg.BillingURL},
 		{env: "NOTIFICATION_URL", target: &cfg.NotificationURL},
 		{env: "BFF_URL", target: &cfg.BFFURL},
+		{env: "REPORTING_URL", target: &cfg.ReportingURL},
 	}
 
 	raw := make([]string, len(upstreams))

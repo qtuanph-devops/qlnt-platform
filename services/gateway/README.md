@@ -17,6 +17,7 @@ Các service đích tự xác thực JWT và phân quyền.
 | GET | `/api/admin/users` | identity |
 | GET | `/api/admin/users/edit/**` | identity |
 | GET | `/api/admin/users/resident-info/**` | identity |
+| POST | `/api/admin/users/batch/notify` | notification |
 | POST | `/api/admin/users/**` | bff |
 | any | `/api/apartments/**` | property |
 | any | `/api/admin/apartment-list/**` | property |
@@ -24,13 +25,16 @@ Các service đích tự xác thực JWT và phân quyền.
 | any | `/api/admin/bills/**` | billing |
 | any | `/api/fee-units/**` | billing |
 | any | `/api/utility-bills/**` | billing |
-| any | `/api/admin/export/bills` | billing |
+| any | `/api/payments/**` | billing |
 | any | `/api/admin/send-noti` | notification |
 | any | `/api/admin/notifications/**` | notification |
 | any | `/api/notifications/**` | notification |
 | any | `/api/user/apartment-detail` | bff |
 | any | `/api/residents/**` | bff |
-| any | `/api/export/users` | bff |
+| any | `/api/reports/**` | reporting |
+| any | `/api/admin/export/bills` | reporting |
+| any | `/api/export/apartments` | reporting |
+| any | `/api/export/users` | reporting |
 
 Thứ tự route có ý nghĩa: `GET /api/admin/users` được chọn trước
 `POST /api/admin/users/**`, và method quyết định đích cho các path chung.
@@ -73,6 +77,7 @@ docker build -t ghcr.io/qtuanph-devops/qlnt-gateway:local .
 | `BILLING_URL` | có | — |
 | `NOTIFICATION_URL` | có | — |
 | `BFF_URL` | có | — |
+| `REPORTING_URL` | có | — |
 | `GATEWAY_TIMEOUT` | không | `30s` |
 | `LOG_LEVEL` | không | `info` |
 
@@ -88,6 +93,7 @@ export PROPERTY_URL=http://localhost:8080
 export BILLING_URL=http://localhost:8081
 export NOTIFICATION_URL=http://localhost:8084
 export BFF_URL=http://localhost:8085
+export REPORTING_URL=http://localhost:8083
 go run ./cmd/api
 ```
 
@@ -99,6 +105,7 @@ $env:PROPERTY_URL="http://localhost:8080"
 $env:BILLING_URL="http://localhost:8081"
 $env:NOTIFICATION_URL="http://localhost:8084"
 $env:BFF_URL="http://localhost:8085"
+$env:REPORTING_URL="http://localhost:8083"
 go run ./cmd/api
 ```
 
