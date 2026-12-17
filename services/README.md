@@ -1,12 +1,11 @@
 # Services
 
-Thư mục này chứa backend services. Mỗi service là một project độc lập (có `go.mod`/`pom.xml`, `Dockerfile` và cấu hình riêng), không phụ thuộc local vào nhau.
+Thư mục này chứa 7 Go microservices. Mỗi service là một project độc lập (có `go.mod`, `Dockerfile` và cấu hình riêng), không phụ thuộc local vào nhau.
 
 ## Các service hiện có
 
 | Service | Stack | Port | Trạng thái |
 |---|---|---|---|
-| `core` | Java 17, Spring Boot 3.4 | `9090` | Monolith cũ (đang chạy trên `staging`/`main`) |
 | `gateway` | Go 1.25, Gin | `9090` | Đã migrate — API Gateway reverse proxy `/api/*` & `/admin/*` |
 | `bff` | Go 1.25, Gin | `8085` | Đã migrate — Aggregation & orchestration liên service |
 | `identity` | Go 1.25, Gin, PostgreSQL + Redis | `8082` | Đã migrate — Auth, JWT, user, resident, OTP |
