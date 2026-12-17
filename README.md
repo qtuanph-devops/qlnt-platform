@@ -16,28 +16,27 @@ qtuanph-devops/
 ```text
 qlnt-platform/
 ├── apps/
-│   └── web/                  # React + Chakra UI
+│   └── web/                  # React + Chakra UI (standalone Dockerfile)
 ├── services/
-│   ├── core/                 # Spring Boot monolith hiện tại
-│   ├── identity/             # placeholder, sẽ tách sau
-│   ├── property/             # placeholder, sẽ tách sau
-│   ├── billing/              # placeholder, sẽ tách sau
-│   ├── notification/         # placeholder, sẽ tách sau
-│   ├── reporting/            # placeholder, sẽ tách sau
-│   └── gateway/              # placeholder, sẽ tách sau
+│   ├── core/                 # Spring Boot monolith cũ
+│   ├── gateway/              # Go/Gin API Gateway (độc lập, standalone Dockerfile)
+│   ├── bff/                  # Go/Gin BFF orchestration (độc lập, standalone Dockerfile)
+│   ├── identity/             # Go/Gin Auth & Users (độc lập, standalone Dockerfile)
+│   ├── property/             # Go/Gin Apartments & Occupancy (độc lập, standalone Dockerfile)
+│   ├── billing/              # Go/Gin Bills, Fee Units & Ledger (độc lập, standalone Dockerfile)
+│   ├── notification/         # Go/Gin Notifications & Outbox Consumer (độc lập, standalone Dockerfile)
+│   └── reporting/            # placeholder, sẽ tách sau
 ├── .github/workflows/ci.yml  # CI cho monorepo
 └── README.md
 ```
 
-`services/core` hiện là monolith. Các thư mục `identity`, `property`, ... chỉ có
-README mô tả vai trò, chưa có code.
+Mỗi microservice Go đều là một project độc lập hoàn toàn (có `go.mod`, `Dockerfile`, `.dockerignore`, tests riêng, không dùng chung code qua local `replace`). `services/reporting` hiện mới có README mô tả vai trò, chưa có code.
 
 ## Công nghệ
 
-- Backend: Java 17, Spring Boot 3.4, Maven
+- Backend (microservices): Go 1.25, Gin, PostgreSQL 17, Redis 7
+- Backend (monolith cũ): Java 17, Spring Boot 3.4, Maven
 - Frontend: React 18, Node.js 26 LTS
-- Database: PostgreSQL 17
-- Cache: Redis (optional)
 - Deploy: Helm + Rancher/Kubernetes
 
 ## Chạy local
@@ -128,10 +127,8 @@ Khi tách microservice, nên chuyển sang Flyway/Liquibase.
 
 Workflow `.github/workflows/ci.yml`:
 
-- Chạy kiểm tra frontend/backend trên `dev`, `staging`, `main` và pull request
-  vào các nhánh này.
-- Chỉ chạy verify và Docker build cho service có file thay đổi. Thay đổi workflow
-  CI sẽ chạy verify cả hai service.
+- Chạy kiểm tra frontend/backend (`core`, `web`, và 6 Go services: `gateway`, `bff`, `identity`, `property`, `billing`, `notification`) trên `dev`, `staging`, `main` và pull request vào các nhánh này.
+- Chỉ chạy verify (`gofmt`, `go mod verify`, `go vet`, `go test -race` kèm PostgreSQL/Redis cho các service dùng DB, `go build`) và build Docker image độc lập cho các service có file thay đổi. Thay đổi workflow CI sẽ chạy verify tất cả các service đã migrate.
 - `dev` chỉ kiểm tra và build image CI-local.
 - Image core được đóng gói từ JAR đã qua `mvnw verify`, không build Maven lần
   hai trong Docker.

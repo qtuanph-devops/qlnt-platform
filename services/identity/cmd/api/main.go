@@ -14,10 +14,10 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/redis/go-redis/v9"
 
-	"github.com/qtuanph-devops/qlnt-platform/services/go-common/platform"
 	"github.com/qtuanph-devops/qlnt-platform/services/identity/internal/config"
 	identity "github.com/qtuanph-devops/qlnt-platform/services/identity/internal/domain"
 	httpapi "github.com/qtuanph-devops/qlnt-platform/services/identity/internal/http"
+	"github.com/qtuanph-devops/qlnt-platform/services/identity/internal/platform"
 	"github.com/qtuanph-devops/qlnt-platform/services/identity/internal/repository/postgres"
 	redisstore "github.com/qtuanph-devops/qlnt-platform/services/identity/internal/repository/redis"
 	"github.com/qtuanph-devops/qlnt-platform/services/identity/internal/security"

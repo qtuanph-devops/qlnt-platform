@@ -14,9 +14,9 @@ import (
 
 	"github.com/gin-gonic/gin"
 
-	"github.com/qtuanph-devops/qlnt-platform/services/go-common/jwtutil"
 	"github.com/qtuanph-devops/qlnt-platform/services/notification/internal/config"
 	domain "github.com/qtuanph-devops/qlnt-platform/services/notification/internal/domain"
+	"github.com/qtuanph-devops/qlnt-platform/services/notification/internal/jwtutil"
 )
 
 const (

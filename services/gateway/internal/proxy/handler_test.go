@@ -14,7 +14,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/qtuanph-devops/qlnt-platform/services/go-common/httpx"
+	"github.com/qtuanph-devops/qlnt-platform/services/gateway/internal/httpx"
 )
 
 func TestHandlerForwardsRequest(t *testing.T) {

@@ -17,9 +17,9 @@ import (
 	"github.com/qtuanph-devops/qlnt-platform/services/bff/internal/client/clienterr"
 	"github.com/qtuanph-devops/qlnt-platform/services/bff/internal/config"
 	"github.com/qtuanph-devops/qlnt-platform/services/bff/internal/http/router"
+	"github.com/qtuanph-devops/qlnt-platform/services/bff/internal/jwtutil"
 	"github.com/qtuanph-devops/qlnt-platform/services/bff/internal/model"
 	"github.com/qtuanph-devops/qlnt-platform/services/bff/internal/service"
-	"github.com/qtuanph-devops/qlnt-platform/services/go-common/jwtutil"
 )
 
 var testJWTKey = []byte("0123456789abcdef0123456789abcdef")

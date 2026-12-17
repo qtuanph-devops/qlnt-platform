@@ -15,8 +15,8 @@ import (
 
 	"github.com/gin-gonic/gin"
 
-	"github.com/qtuanph-devops/qlnt-platform/services/go-common/middleware"
 	domain "github.com/qtuanph-devops/qlnt-platform/services/notification/internal/domain"
+	"github.com/qtuanph-devops/qlnt-platform/services/notification/internal/http/middleware"
 )
 
 func init() {

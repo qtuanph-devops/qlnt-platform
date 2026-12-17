@@ -12,8 +12,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/qtuanph-devops/qlnt-platform/services/go-common/httpx"
-	"github.com/qtuanph-devops/qlnt-platform/services/go-common/middleware"
+	"github.com/qtuanph-devops/qlnt-platform/services/gateway/internal/http/middleware"
+	"github.com/qtuanph-devops/qlnt-platform/services/gateway/internal/httpx"
 )
 
 const upstreamUnavailable = "upstream unavailable"

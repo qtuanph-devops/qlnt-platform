@@ -35,8 +35,10 @@ func NewRouter(deps Dependencies) *gin.Engine {
 	}
 
 	router := gin.New()
+	_ = router.SetTrustedProxies(nil)
 	router.HandleMethodNotAllowed = true
 	router.Use(middleware.RequestID())
+	router.Use(middleware.RequestLogger(logger))
 	router.Use(middleware.Recovery(logger))
 	router.Use(middleware.CORS(deps.Config.CORSAllowedOrigins))
 

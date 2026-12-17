@@ -10,9 +10,9 @@ import (
 	"github.com/qtuanph-devops/qlnt-platform/services/bff/internal/client/transport"
 	"github.com/qtuanph-devops/qlnt-platform/services/bff/internal/config"
 	"github.com/qtuanph-devops/qlnt-platform/services/bff/internal/http/handler"
-	"github.com/qtuanph-devops/qlnt-platform/services/go-common/httpx"
-	"github.com/qtuanph-devops/qlnt-platform/services/go-common/jwtutil"
-	"github.com/qtuanph-devops/qlnt-platform/services/go-common/middleware"
+	"github.com/qtuanph-devops/qlnt-platform/services/bff/internal/http/middleware"
+	"github.com/qtuanph-devops/qlnt-platform/services/bff/internal/httpx"
+	"github.com/qtuanph-devops/qlnt-platform/services/bff/internal/jwtutil"
 )
 
 // Dependencies are the runtime dependencies required by the HTTP layer.
@@ -31,9 +31,11 @@ func New(deps Dependencies) *gin.Engine {
 	}
 
 	engine := gin.New()
+	_ = engine.SetTrustedProxies(nil)
 	engine.HandleMethodNotAllowed = true
 	engine.Use(middleware.RequestID())
 	engine.Use(propagateRequestID())
+	engine.Use(middleware.RequestLogger(logger))
 	engine.Use(middleware.Recovery(logger))
 	engine.Use(middleware.CORS(deps.Config.CORSAllowedOrigins))
 

@@ -8,8 +8,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-
-	sharedconfig "github.com/qtuanph-devops/qlnt-platform/services/go-common/config"
 )
 
 const (
@@ -36,23 +34,23 @@ type Config struct {
 
 // Load reads configuration from the environment and validates required values.
 func Load() (*Config, error) {
-	pollInterval, err := sharedconfig.Duration("OUTBOX_POLL_INTERVAL", defaultOutboxPoll)
+	pollInterval, err := envDuration("OUTBOX_POLL_INTERVAL", defaultOutboxPoll)
 	if err != nil {
 		return nil, err
 	}
 
 	cfg := &Config{
-		Port:                  sharedconfig.String("PORT", defaultPort),
-		DatabaseURL:           strings.TrimSpace(sharedconfig.String("DATABASE_URL", "")),
-		JWTSecret:             strings.TrimSpace(sharedconfig.String("APP_JWT_SECRET", "")),
-		CORSAllowedOrigins:    sharedconfig.CSV("APP_CORS_ALLOWED_ORIGINS", defaultCORSAllowedOrigin),
-		InternalToken:         strings.TrimSpace(sharedconfig.String("NOTIFICATION_INTERNAL_TOKEN", "")),
-		IdentityBaseURL:       trimBaseURL(sharedconfig.String("IDENTITY_BASE_URL", "")),
-		IdentityInternalToken: strings.TrimSpace(sharedconfig.String("IDENTITY_INTERNAL_TOKEN", "")),
-		PropertyBaseURL:       trimBaseURL(sharedconfig.String("PROPERTY_BASE_URL", "")),
-		PropertyInternalToken: strings.TrimSpace(sharedconfig.String("PROPERTY_INTERNAL_TOKEN", "")),
-		BillingBaseURL:        trimBaseURL(sharedconfig.String("BILLING_BASE_URL", "")),
-		BillingInternalToken:  strings.TrimSpace(sharedconfig.String("BILLING_INTERNAL_TOKEN", "")),
+		Port:                  envString("PORT", defaultPort),
+		DatabaseURL:           strings.TrimSpace(envString("DATABASE_URL", "")),
+		JWTSecret:             strings.TrimSpace(envString("APP_JWT_SECRET", "")),
+		CORSAllowedOrigins:    envCSV("APP_CORS_ALLOWED_ORIGINS", defaultCORSAllowedOrigin),
+		InternalToken:         strings.TrimSpace(envString("NOTIFICATION_INTERNAL_TOKEN", "")),
+		IdentityBaseURL:       trimBaseURL(envString("IDENTITY_BASE_URL", "")),
+		IdentityInternalToken: strings.TrimSpace(envString("IDENTITY_INTERNAL_TOKEN", "")),
+		PropertyBaseURL:       trimBaseURL(envString("PROPERTY_BASE_URL", "")),
+		PropertyInternalToken: strings.TrimSpace(envString("PROPERTY_INTERNAL_TOKEN", "")),
+		BillingBaseURL:        trimBaseURL(envString("BILLING_BASE_URL", "")),
+		BillingInternalToken:  strings.TrimSpace(envString("BILLING_INTERNAL_TOKEN", "")),
 		OutboxPollInterval:    pollInterval,
 	}
 
@@ -97,7 +95,7 @@ func Load() (*Config, error) {
 // JWTKey decodes APP_JWT_SECRET like Identity and the Java core (standard
 // base64, at least 32 decoded bytes).
 func (c *Config) JWTKey() ([]byte, error) {
-	key, err := sharedconfig.Base64Key(c.JWTSecret)
+	key, err := parseBase64Key(c.JWTSecret)
 	if err != nil {
 		return nil, fmt.Errorf("APP_JWT_SECRET: %w", err)
 	}

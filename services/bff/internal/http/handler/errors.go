@@ -10,9 +10,9 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"github.com/qtuanph-devops/qlnt-platform/services/bff/internal/client/clienterr"
+	"github.com/qtuanph-devops/qlnt-platform/services/bff/internal/http/middleware"
+	"github.com/qtuanph-devops/qlnt-platform/services/bff/internal/httpx"
 	"github.com/qtuanph-devops/qlnt-platform/services/bff/internal/service"
-	"github.com/qtuanph-devops/qlnt-platform/services/go-common/httpx"
-	"github.com/qtuanph-devops/qlnt-platform/services/go-common/middleware"
 )
 
 // writeError maps orchestration and dependency errors to HTTP responses.

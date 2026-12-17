@@ -8,8 +8,8 @@ import (
 
 	"github.com/gin-gonic/gin"
 
-	"github.com/qtuanph-devops/qlnt-platform/services/go-common/httpx"
 	domain "github.com/qtuanph-devops/qlnt-platform/services/notification/internal/domain"
+	"github.com/qtuanph-devops/qlnt-platform/services/notification/internal/httpx"
 )
 
 const (

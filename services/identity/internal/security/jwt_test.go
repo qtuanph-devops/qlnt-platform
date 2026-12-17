@@ -4,7 +4,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/qtuanph-devops/qlnt-platform/services/go-common/jwtutil"
+	"github.com/qtuanph-devops/qlnt-platform/services/identity/internal/jwtutil"
 )
 
 var testKey = []byte("0123456789abcdef0123456789abcdef")

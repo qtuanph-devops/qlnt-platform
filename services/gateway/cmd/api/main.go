@@ -15,8 +15,8 @@ import (
 
 	"github.com/qtuanph-devops/qlnt-platform/services/gateway/internal/config"
 	httpapi "github.com/qtuanph-devops/qlnt-platform/services/gateway/internal/http"
+	"github.com/qtuanph-devops/qlnt-platform/services/gateway/internal/platform"
 	"github.com/qtuanph-devops/qlnt-platform/services/gateway/internal/proxy"
-	"github.com/qtuanph-devops/qlnt-platform/services/go-common/platform"
 )
 
 const shutdownTimeout = 10 * time.Second

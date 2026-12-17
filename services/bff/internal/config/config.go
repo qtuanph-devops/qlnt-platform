@@ -8,8 +8,6 @@ import (
 	"os"
 	"strconv"
 	"strings"
-
-	commonconfig "github.com/qtuanph-devops/qlnt-platform/services/go-common/config"
 )
 
 const (
@@ -93,7 +91,7 @@ func Load() (*Config, error) {
 // JWTKey decodes APP_JWT_SECRET the same way as the Spring core
 // (standard base64) and enforces a minimum of 32 bytes.
 func (c *Config) JWTKey() ([]byte, error) {
-	return commonconfig.Base64Key(c.JWTSecret)
+	return parseBase64Key(c.JWTSecret)
 }
 
 func validatePort(value string) error {

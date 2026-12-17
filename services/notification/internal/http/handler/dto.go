@@ -1,8 +1,8 @@
 package handler
 
 import (
-	"github.com/qtuanph-devops/qlnt-platform/services/go-common/platform"
 	domain "github.com/qtuanph-devops/qlnt-platform/services/notification/internal/domain"
+	"github.com/qtuanph-devops/qlnt-platform/services/notification/internal/platform"
 )
 
 // NotificationResponse is the core-compatible inbox item. linkApi is the

@@ -18,8 +18,8 @@ import (
 	"github.com/qtuanph-devops/qlnt-platform/services/bff/internal/client/property"
 	"github.com/qtuanph-devops/qlnt-platform/services/bff/internal/config"
 	httpapi "github.com/qtuanph-devops/qlnt-platform/services/bff/internal/http/router"
+	"github.com/qtuanph-devops/qlnt-platform/services/bff/internal/platform"
 	"github.com/qtuanph-devops/qlnt-platform/services/bff/internal/service"
-	"github.com/qtuanph-devops/qlnt-platform/services/go-common/platform"
 )
 
 const shutdownTimeout = 10 * time.Second

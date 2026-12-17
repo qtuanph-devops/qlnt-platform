@@ -5,7 +5,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/qtuanph-devops/qlnt-platform/services/go-common/jwtutil"
+	"github.com/qtuanph-devops/qlnt-platform/services/identity/internal/jwtutil"
 )
 
 // TokenTTL is the fixed access-token lifetime required by the contract.

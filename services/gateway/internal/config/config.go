@@ -7,8 +7,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-
-	commonconfig "github.com/qtuanph-devops/qlnt-platform/services/go-common/config"
 )
 
 const (
@@ -32,13 +30,13 @@ type Config struct {
 // Load reads and validates the gateway environment.
 func Load() (*Config, error) {
 	cfg := &Config{
-		Port:               commonconfig.String("PORT", defaultPort),
-		CORSAllowedOrigins: commonconfig.CSV("APP_CORS_ALLOWED_ORIGINS", defaultCORSAllowedOrigin),
+		Port:               envString("PORT", defaultPort),
+		CORSAllowedOrigins: envCSV("APP_CORS_ALLOWED_ORIGINS", defaultCORSAllowedOrigin),
 	}
 
-	timeout, err := commonconfig.Duration("GATEWAY_TIMEOUT", defaultGatewayTimeout)
+	timeout, err := envDuration("GATEWAY_TIMEOUT", defaultGatewayTimeout)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("GATEWAY_TIMEOUT must be a duration: %w", err)
 	}
 	if timeout <= 0 {
 		return nil, fmt.Errorf("GATEWAY_TIMEOUT must be positive, got %s", timeout)
@@ -63,7 +61,7 @@ func Load() (*Config, error) {
 	raw := make([]string, len(upstreams))
 	var missing []string
 	for i, upstream := range upstreams {
-		raw[i] = strings.TrimSpace(commonconfig.String(upstream.env, ""))
+		raw[i] = strings.TrimSpace(envString(upstream.env, ""))
 		if raw[i] == "" {
 			missing = append(missing, upstream.env)
 		}

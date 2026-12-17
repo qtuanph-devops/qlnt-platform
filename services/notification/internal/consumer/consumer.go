@@ -9,9 +9,8 @@ import (
 	"log/slog"
 	"time"
 
-	"github.com/qtuanph-devops/qlnt-platform/services/go-common/events"
-
 	domain "github.com/qtuanph-devops/qlnt-platform/services/notification/internal/domain"
+	"github.com/qtuanph-devops/qlnt-platform/services/notification/internal/events"
 )
 
 const (

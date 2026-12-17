@@ -7,9 +7,9 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"github.com/qtuanph-devops/qlnt-platform/services/bff/internal/http/middleware"
+	"github.com/qtuanph-devops/qlnt-platform/services/bff/internal/httpx"
 	"github.com/qtuanph-devops/qlnt-platform/services/bff/internal/service"
-	"github.com/qtuanph-devops/qlnt-platform/services/go-common/httpx"
-	"github.com/qtuanph-devops/qlnt-platform/services/go-common/middleware"
 )
 
 // UserHandler serves authenticated user-facing aggregation endpoints.

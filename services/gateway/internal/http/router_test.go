@@ -15,9 +15,9 @@ import (
 
 	"github.com/qtuanph-devops/qlnt-platform/services/gateway/internal/config"
 	httpapi "github.com/qtuanph-devops/qlnt-platform/services/gateway/internal/http"
+	"github.com/qtuanph-devops/qlnt-platform/services/gateway/internal/http/middleware"
+	"github.com/qtuanph-devops/qlnt-platform/services/gateway/internal/httpx"
 	"github.com/qtuanph-devops/qlnt-platform/services/gateway/internal/proxy"
-	"github.com/qtuanph-devops/qlnt-platform/services/go-common/httpx"
-	"github.com/qtuanph-devops/qlnt-platform/services/go-common/middleware"
 )
 
 func TestRouterProxiesPublicPathsAndProtectsInternalPaths(t *testing.T) {

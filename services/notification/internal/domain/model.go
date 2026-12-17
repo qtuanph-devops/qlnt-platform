@@ -5,7 +5,7 @@ import (
 	"context"
 	"time"
 
-	"github.com/qtuanph-devops/qlnt-platform/services/go-common/events"
+	"github.com/qtuanph-devops/qlnt-platform/services/notification/internal/events"
 )
 
 // Notification is one row of the per-resident inbox.

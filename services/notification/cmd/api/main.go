@@ -13,7 +13,6 @@ import (
 
 	"github.com/gin-gonic/gin"
 
-	"github.com/qtuanph-devops/qlnt-platform/services/go-common/platform"
 	billingclient "github.com/qtuanph-devops/qlnt-platform/services/notification/internal/client/billing"
 	identityclient "github.com/qtuanph-devops/qlnt-platform/services/notification/internal/client/identity"
 	propertyclient "github.com/qtuanph-devops/qlnt-platform/services/notification/internal/client/property"
@@ -21,6 +20,7 @@ import (
 	"github.com/qtuanph-devops/qlnt-platform/services/notification/internal/consumer"
 	domain "github.com/qtuanph-devops/qlnt-platform/services/notification/internal/domain"
 	httpapi "github.com/qtuanph-devops/qlnt-platform/services/notification/internal/http"
+	"github.com/qtuanph-devops/qlnt-platform/services/notification/internal/platform"
 	"github.com/qtuanph-devops/qlnt-platform/services/notification/internal/repository/postgres"
 )
 

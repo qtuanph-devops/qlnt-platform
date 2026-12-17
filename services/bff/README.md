@@ -8,7 +8,7 @@ first-occupancy bills).
 
 - Module: `github.com/qtuanph-devops/qlnt-platform/services/bff`
 - Default port: `8085`
-- Stack: Go 1.25, Gin, `services/go-common`, `excelize/v2`
+- Stack: Go 1.25, Gin, `excelize/v2`
 
 ## Layout
 

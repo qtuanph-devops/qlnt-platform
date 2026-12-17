@@ -6,8 +6,6 @@ import (
 	"os"
 	"strconv"
 	"strings"
-
-	libconfig "github.com/qtuanph-devops/qlnt-platform/services/go-common/config"
 )
 
 const (
@@ -36,7 +34,7 @@ type Config struct {
 
 // Load reads configuration and validates required values.
 func Load() (*Config, error) {
-	smtpPort, err := libconfig.Int("SMTP_PORT", defaultSMTPPort)
+	smtpPort, err := envInt("SMTP_PORT", defaultSMTPPort)
 	if err != nil {
 		return nil, err
 	}
@@ -54,18 +52,18 @@ func Load() (*Config, error) {
 	}
 
 	cfg := &Config{
-		Port:                     libconfig.String("PORT", defaultPort),
-		DatabaseURL:              libconfig.String("DATABASE_URL", ""),
-		JWTSecret:                libconfig.String("APP_JWT_SECRET", ""),
-		CORSAllowedOrigins:       libconfig.CSV("APP_CORS_ALLOWED_ORIGINS", defaultCORSAllowedOrigin),
-		InternalToken:            libconfig.String("IDENTITY_INTERNAL_TOKEN", ""),
-		RedisURL:                 libconfig.String("REDIS_URL", ""),
+		Port:                     envString("PORT", defaultPort),
+		DatabaseURL:              envString("DATABASE_URL", ""),
+		JWTSecret:                envString("APP_JWT_SECRET", ""),
+		CORSAllowedOrigins:       envCSV("APP_CORS_ALLOWED_ORIGINS", defaultCORSAllowedOrigin),
+		InternalToken:            envString("IDENTITY_INTERNAL_TOKEN", ""),
+		RedisURL:                 envString("REDIS_URL", ""),
 		AdminPassword:            os.Getenv("APP_ADMIN_PASSWORD"),
-		SMTPHost:                 libconfig.String("SMTP_HOST", ""),
+		SMTPHost:                 envString("SMTP_HOST", ""),
 		SMTPPort:                 smtpPort,
-		SMTPUsername:             libconfig.String("SMTP_USERNAME", ""),
+		SMTPUsername:             envString("SMTP_USERNAME", ""),
 		SMTPPassword:             os.Getenv("SMTP_PASSWORD"),
-		SMTPFrom:                 libconfig.String("SMTP_FROM", ""),
+		SMTPFrom:                 envString("SMTP_FROM", ""),
 		SMTPStartTLS:             smtpStartTLS,
 		RegistrationCookieSecure: secureCookie,
 	}
@@ -97,7 +95,7 @@ func Load() (*Config, error) {
 
 // JWTKey decodes APP_JWT_SECRET the same way as the shared services.
 func (c *Config) JWTKey() ([]byte, error) {
-	key, err := libconfig.Base64Key(c.JWTSecret)
+	key, err := parseBase64Key(c.JWTSecret)
 	if err != nil {
 		return nil, fmt.Errorf("APP_JWT_SECRET: %w", err)
 	}

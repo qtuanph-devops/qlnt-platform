@@ -7,8 +7,8 @@ import (
 
 	"github.com/gin-gonic/gin"
 
-	"github.com/qtuanph-devops/qlnt-platform/services/go-common/httpx"
 	identity "github.com/qtuanph-devops/qlnt-platform/services/identity/internal/domain"
+	"github.com/qtuanph-devops/qlnt-platform/services/identity/internal/httpx"
 )
 
 type editUserResponse struct {

@@ -8,8 +8,8 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"github.com/qtuanph-devops/qlnt-platform/services/gateway/internal/config"
-	"github.com/qtuanph-devops/qlnt-platform/services/go-common/httpx"
-	"github.com/qtuanph-devops/qlnt-platform/services/go-common/middleware"
+	"github.com/qtuanph-devops/qlnt-platform/services/gateway/internal/http/middleware"
+	"github.com/qtuanph-devops/qlnt-platform/services/gateway/internal/httpx"
 )
 
 // Dependencies are the runtime dependencies required by the HTTP layer.
@@ -27,7 +27,9 @@ func NewRouter(deps Dependencies) *gin.Engine {
 	}
 
 	router := gin.New()
+	_ = router.SetTrustedProxies(nil)
 	router.Use(middleware.RequestID())
+	router.Use(middleware.RequestLogger(logger))
 	router.Use(middleware.Recovery(logger))
 	router.Use(middleware.CORS(deps.Config.CORSAllowedOrigins))
 

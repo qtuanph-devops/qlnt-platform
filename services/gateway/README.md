@@ -52,8 +52,15 @@ Thứ tự route có ý nghĩa: `GET /api/admin/users` được chọn trước
   `{"error":"upstream unavailable"}`. Không lộ chi tiết lỗi nội bộ.
 - `GATEWAY_TIMEOUT` áp dụng cho dial và thời gian chờ response header từ
   upstream; server có write timeout rộng hơn.
-- CORS và recovery dùng middleware chung trong `services/go-common`. Recovery
+- CORS và recovery dùng middleware độc lập trong `internal/http/middleware`. Recovery
   không ghi JSON 500 sau khi response đã bắt đầu; response được abort.
+
+## Build Docker
+
+```bash
+cd services/gateway
+docker build -t ghcr.io/qtuanph-devops/qlnt-gateway:local .
+```
 
 ## Biến môi trường
 
