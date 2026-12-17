@@ -128,7 +128,7 @@ Khi tách microservice, nên chuyển sang Flyway/Liquibase.
 Workflow `.github/workflows/ci.yml`:
 
 - Chạy kiểm tra frontend/backend (`web` và 7 Go services: `gateway`, `bff`, `identity`, `property`, `billing`, `notification`, `reporting`) trên `dev`, `staging`, `main` và pull request vào các nhánh này.
-- Chỉ chạy verify (`gofmt`, `go vet`, `go test -race` kèm PostgreSQL/Redis cho các service dùng DB, `go build`) và build Docker image độc lập cho các service có file thay đổi. Thay đổi workflow CI sẽ chạy verify tất cả 7 Go services.
+- Chỉ chạy verify (`gofmt`, `go vet`, `go test -race`, `go build`) và build Docker image độc lập cho các service có file thay đổi (khi push `staging`/`main` sẽ publish GHCR và cập nhật image tag sang `qlnt-deploy`). Thay đổi workflow CI sẽ chạy verify tất cả 7 Go services.
 - `dev` chỉ kiểm tra và build image CI-local.
 - Frontend được test/build một lần; chính artifact đã verify được đóng gói vào
   image qua cùng một Dockerfile. Frontend API URL trong verify và image giống nhau.
