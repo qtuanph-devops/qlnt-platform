@@ -29,6 +29,7 @@ import { FaEthereum } from 'react-icons/fa';
 import { useNavigate } from 'react-router-dom';
 import { useToast } from '@chakra-ui/react';
 import routes from 'routes';
+import { formatDateTime, resolveNotificationRoute } from 'utils/formatters';
 const API_BASE_URL = process.env.REACT_APP_API_BASE_URL;
 
 export default function HeaderLinks(props) {
@@ -256,17 +257,19 @@ export default function HeaderLinks(props) {
         };
       });
   
-      if (linkHeader && linkAPI) {
-        toast({
-          title: `Redirecting to ${linkHeader}...`,
-          status: 'info',
-          duration: 2000,
-          isClosable: true,
-        });
-
+      const targetRoute = resolveNotificationRoute(linkAPI, role);
+      if (targetRoute) {
+        if (linkHeader) {
+          toast({
+            title: `Redirecting to ${linkHeader}...`,
+            status: 'info',
+            duration: 1200,
+            isClosable: true,
+          });
+        }
         setTimeout(() => {
-          navigate(linkAPI);
-        }, 2000); // Delay đúng bằng thời gian toast
+          navigate(targetRoute);
+        }, 200);
       }
   
     } catch (error) {
@@ -278,17 +281,11 @@ export default function HeaderLinks(props) {
         isClosable: true,
       });
 
-      if (linkHeader && linkAPI) {
-        toast({
-          title: `Redirecting to ${linkHeader}...`,
-          status: 'info',
-          duration: 2000,
-          isClosable: true,
-        });
-
+      const targetRoute = resolveNotificationRoute(linkAPI, role);
+      if (targetRoute) {
         setTimeout(() => {
-          navigate(linkAPI);
-        }, 2000);
+          navigate(targetRoute);
+        }, 200);
       }
     }
   };
@@ -299,13 +296,13 @@ export default function HeaderLinks(props) {
         title: 'Logout successful!',
         description: 'You will be redirected shortly...',
         status: 'success',
-        duration: 2000,
+        duration: 1000,
         isClosable: true,
       });
       setTimeout(() => {
         localStorage.clear();
         navigate('/auth/sign-in');
-      }, 2000);
+      }, 200);
     } catch (error) {
       console.error('Logout Error:', error);
     }
@@ -435,12 +432,12 @@ export default function HeaderLinks(props) {
                 position="relative"
                 onClick={(e) => handleNotificationClick(notification, e)}
               >
-                <Flex direction="column">
+                <Flex direction="column" pe="28px">
                   <Text fontSize="sm" fontWeight="600" color={textColor}>
                     {notification.message}
                   </Text>
                   <Text fontSize="xs" color="gray.500">
-                    {new Date(notification.createdAt).toLocaleString()}
+                    {formatDateTime(notification.createdAt)}
                   </Text>
                 </Flex>
                 <Icon
@@ -484,12 +481,12 @@ export default function HeaderLinks(props) {
                 position="relative"
                 onClick={(e) => handleNotificationClick(notification, e)}
               >
-                <Flex direction="column">
+                <Flex direction="column" pe="28px">
                   <Text fontSize="sm" color="gray.600">
                     {notification.message}
                   </Text>
                   <Text fontSize="xs" color="gray.400">
-                    {new Date(notification.createdAt).toLocaleString()}
+                    {formatDateTime(notification.createdAt)}
                   </Text>
                 </Flex>
                 <Icon

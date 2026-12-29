@@ -7,6 +7,7 @@ import (
 	"math"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/shopspring/decimal"
@@ -302,21 +303,54 @@ func (s *Service) ApartmentReport(ctx context.Context) (*ApartmentReport, error)
 
 // OverviewReport returns an admin dashboard snapshot across Identity, Property and Billing.
 func (s *Service) OverviewReport(ctx context.Context) (*OverviewReport, error) {
-	users, err := s.identity.ListUsers(ctx)
-	if err != nil {
-		return nil, err
-	}
-	residents, err := s.identity.ListResidents(ctx)
-	if err != nil {
-		return nil, err
-	}
-	aptReport, err := s.ApartmentReport(ctx)
-	if err != nil {
-		return nil, err
-	}
-	revReport, err := s.RevenueReport(ctx, "", "", "month")
-	if err != nil {
-		return nil, err
+	childCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+
+	var (
+		wg        sync.WaitGroup
+		users     []UserRecord
+		usersErr  error
+		residents []ResidentRecord
+		resErr    error
+		aptReport *ApartmentReport
+		aptErr    error
+		revReport *RevenueReport
+		revErr    error
+	)
+	wg.Add(4)
+	go func() {
+		defer wg.Done()
+		users, usersErr = s.identity.ListUsers(childCtx)
+		if usersErr != nil {
+			cancel()
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		residents, resErr = s.identity.ListResidents(childCtx)
+		if resErr != nil {
+			cancel()
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		aptReport, aptErr = s.ApartmentReport(childCtx)
+		if aptErr != nil {
+			cancel()
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		revReport, revErr = s.RevenueReport(childCtx, "", "", "month")
+		if revErr != nil {
+			cancel()
+		}
+	}()
+	wg.Wait()
+	for _, err := range []error{usersErr, resErr, aptErr, revErr} {
+		if err != nil {
+			return nil, err
+		}
 	}
 
 	out := &OverviewReport{}
@@ -372,13 +406,37 @@ func (s *Service) ListApartmentsForExport(ctx context.Context) ([]ApartmentRecor
 
 // ListUsersForExport joins users with resident details sorted by user ID ascending.
 func (s *Service) ListUsersForExport(ctx context.Context) ([]UserExportRow, error) {
-	users, err := s.identity.ListUsers(ctx)
-	if err != nil {
-		return nil, err
+	childCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+
+	var (
+		wg        sync.WaitGroup
+		users     []UserRecord
+		usersErr  error
+		residents []ResidentRecord
+		resErr    error
+	)
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		users, usersErr = s.identity.ListUsers(childCtx)
+		if usersErr != nil {
+			cancel()
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		residents, resErr = s.identity.ListResidents(childCtx)
+		if resErr != nil {
+			cancel()
+		}
+	}()
+	wg.Wait()
+	if usersErr != nil {
+		return nil, usersErr
 	}
-	residents, err := s.identity.ListResidents(ctx)
-	if err != nil {
-		return nil, err
+	if resErr != nil {
+		return nil, resErr
 	}
 	residentByID := make(map[int64]ResidentRecord, len(residents))
 	for _, r := range residents {

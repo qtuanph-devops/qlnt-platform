@@ -39,7 +39,10 @@ export default function Settings() {
   }, []);
 
   const fetchBillData = useCallback(async () => {
-    if (!selectedApartment) return;
+    if (!selectedApartment) {
+      setTableBillData([]);
+      return;
+    }
 
     try {
       const token = localStorage.getItem("token");

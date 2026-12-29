@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"sync"
 
 	"github.com/qtuanph-devops/qlnt-platform/services/bff/internal/client/clienterr"
 	"github.com/qtuanph-devops/qlnt-platform/services/bff/internal/model"
@@ -41,16 +42,44 @@ func (s *Service) ApartmentDetail(ctx context.Context, username, apartmentNumber
 			return nil, err
 		}
 	}
-	if occupants == nil {
-		occupants, err = s.property.ListOccupants(ctx, apartment.ID)
-		if err != nil {
-			return nil, err
-		}
-	}
+	childCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
 
-	bills, err := s.billing.ListBillsByApartment(ctx, apartment.ApartmentNumber)
-	if err != nil {
-		return nil, err
+	var (
+		wg             sync.WaitGroup
+		occErr         error
+		bills          []model.Bill
+		billsErr       error
+		needOccupants  = occupants == nil
+		loadedOccupant []model.Occupant
+	)
+	if needOccupants {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			loadedOccupant, occErr = s.property.ListOccupants(childCtx, apartment.ID)
+			if occErr != nil {
+				cancel()
+			}
+		}()
+	}
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		bills, billsErr = s.billing.ListBillsByApartment(childCtx, apartment.ApartmentNumber)
+		if billsErr != nil {
+			cancel()
+		}
+	}()
+	wg.Wait()
+	if occErr != nil {
+		return nil, occErr
+	}
+	if billsErr != nil {
+		return nil, billsErr
+	}
+	if needOccupants {
+		occupants = loadedOccupant
 	}
 
 	residentIDs := occupantIDs(occupants)
@@ -170,14 +199,37 @@ func (s *Service) FilterResidents(ctx context.Context, query ResidentFilterQuery
 
 // AdminFilterResidents returns admin rows enriched with the owning user.
 func (s *Service) AdminFilterResidents(ctx context.Context, query ResidentFilterQuery) ([]AdminResidentView, error) {
-	residents, err := s.filterResidents(ctx, query)
-	if err != nil {
-		return nil, err
-	}
+	childCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
 
-	users, err := s.identity.ListUsers(ctx)
-	if err != nil {
-		return nil, err
+	var (
+		wg        sync.WaitGroup
+		residents []model.Resident
+		resErr    error
+		users     []model.User
+		usersErr  error
+	)
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		residents, resErr = s.filterResidents(childCtx, query)
+		if resErr != nil {
+			cancel()
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		users, usersErr = s.identity.ListUsers(childCtx)
+		if usersErr != nil {
+			cancel()
+		}
+	}()
+	wg.Wait()
+	if resErr != nil {
+		return nil, resErr
+	}
+	if usersErr != nil {
+		return nil, usersErr
 	}
 	usersByResident := usersByResidentID(users)
 

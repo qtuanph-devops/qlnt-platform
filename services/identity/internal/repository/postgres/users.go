@@ -23,6 +23,34 @@ func (r *Repository) GetAccountByUsername(ctx context.Context, name string) (*id
 	return r.accountBy(ctx, r.pool, "u.name = $1", name)
 }
 
+// GetAccountByEmail returns one account by case-insensitive resident email or ErrNotFound.
+func (r *Repository) GetAccountByEmail(ctx context.Context, email string) (*identity.Account, error) {
+	user, err := scanUser(r.pool.QueryRow(
+		ctx,
+		"SELECT "+userSelectColumns+" FROM users u JOIN residents r ON u.resident_id = r.id WHERE lower(r.email) = lower($1)",
+		email,
+	))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, identity.ErrNotFound
+	}
+	if err != nil {
+		return nil, fmt.Errorf("scan account by email: %w", err)
+	}
+	account := &identity.Account{User: *user}
+	if user.ResidentID == nil {
+		return account, nil
+	}
+	resident, err := r.getResidentByID(ctx, r.pool, *user.ResidentID)
+	if err != nil {
+		if errors.Is(err, identity.ErrNotFound) {
+			return account, nil
+		}
+		return nil, err
+	}
+	account.Resident = resident
+	return account, nil
+}
+
 // ListAccounts returns every account ordered by user ID.
 func (r *Repository) ListAccounts(ctx context.Context) ([]identity.Account, error) {
 	rows, err := r.pool.Query(ctx, "SELECT "+userSelectColumns+" FROM users u ORDER BY u.id")

@@ -64,6 +64,7 @@ type OTPStore interface {
 type Repository interface {
 	GetAccountByID(ctx context.Context, id int64) (*Account, error)
 	GetAccountByUsername(ctx context.Context, name string) (*Account, error)
+	GetAccountByEmail(ctx context.Context, email string) (*Account, error)
 	ListAccounts(ctx context.Context) ([]Account, error)
 	CreateAccount(ctx context.Context, input NewAccount) (*Account, error)
 	UpdateAccount(ctx context.Context, id int64, input AccountUpdate) (*Account, error)

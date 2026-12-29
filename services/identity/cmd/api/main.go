@@ -24,8 +24,7 @@ import (
 )
 
 const (
-	shutdownTimeout  = 10 * time.Second
-	bootstrapTimeout = 15 * time.Second
+	shutdownTimeout = 10 * time.Second
 )
 
 func main() {
@@ -85,16 +84,6 @@ func run() error {
 	})
 	if err != nil {
 		return err
-	}
-
-	bootstrapCtx, cancelBootstrap := context.WithTimeout(ctx, bootstrapTimeout)
-	created, err := service.EnsureAdmin(bootstrapCtx, cfg.AdminPassword)
-	cancelBootstrap()
-	if err != nil {
-		return fmt.Errorf("bootstrap admin: %w", err)
-	}
-	if created {
-		logger.Info("bootstrap admin created", "username", identity.SuperAdminUsername)
 	}
 
 	if cfg.InternalToken == "" {

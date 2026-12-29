@@ -78,9 +78,6 @@ func Load() (*Config, error) {
 	if cfg.RedisURL == "" {
 		missing = append(missing, "REDIS_URL")
 	}
-	if cfg.AdminPassword == "" {
-		missing = append(missing, "APP_ADMIN_PASSWORD")
-	}
 	if len(missing) > 0 {
 		return nil, fmt.Errorf("missing required environment variables: %s", strings.Join(missing, ", "))
 	}
