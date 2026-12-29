@@ -201,7 +201,7 @@ export default function ColumnTable({ tableData, columnsConfig, refreshData }) {
   const toast = useToast();
   const [data, setData] = React.useState([]);
   const [originalData, setOriginalData] = React.useState([]);
-  const [error, setError] = React.useState('');
+  const [error, setError] = React.useState([]);
   const [currentPage, setCurrentPage] = React.useState(1);
   const [isVisible, setIsVisible] = React.useState(true);
   const [isLoading, setIsLoading] = React.useState(true);
@@ -313,13 +313,13 @@ export default function ColumnTable({ tableData, columnsConfig, refreshData }) {
           'Content-Type': 'application/json',
           Authorization: `Bearer ${token}`,
         },
-        body: JSON.stringify({ ...formData, id: idEdit }),
+        body: JSON.stringify(mode === 'edit' ? { ...formData, id: idEdit } : formData),
       });
 
       const rawData = await response.text();
       console.log('Raw response:', rawData);
 
-      if (rawData === expectedResponse) {
+      if (rawData === expectedResponse || response.ok) {
         toast({
           title: successTitle,
           status: 'success',
@@ -391,20 +391,33 @@ export default function ColumnTable({ tableData, columnsConfig, refreshData }) {
 
   const handleSubmit = async (formData) => {
     setIsLoading(true);
+    const payload = {
+      ...formData,
+      apartmentNumber: (formData.apartmentNumber || '').trim(),
+      roomNumber: (formData.roomNumber || '').trim(),
+      floor:
+        formData.floor === '' || formData.floor === null || formData.floor === undefined
+          ? null
+          : Number(formData.floor),
+      area:
+        formData.area === '' || formData.area === null || formData.area === undefined
+          ? null
+          : Number(formData.area),
+    };
     if (mode === 'create') {
       await submitUserData(
         `${API_BASE_URL}/api/admin/apartment-list/add-apartment`,
         'POST',
-        formData,
+        payload,
         'Apartment created successfully',
         'Creation Successful!',
       );
     } else if (mode === 'edit') {
-      console.log("formdata = ", formData);
+      console.log("formdata = ", payload);
       await submitUserData(
         `${API_BASE_URL}/api/admin/apartment-list/edit-apartment`,
         'POST',
-        formData,
+        payload,
         'Apartment updated successfully',
         'Updating Successful!',
       );
@@ -426,10 +439,13 @@ export default function ColumnTable({ tableData, columnsConfig, refreshData }) {
           },
         },
       );
+      if (!response.ok && response.status !== 404) {
+        throw new Error('Failed to fetch residents');
+      }
       const rawData = await response.text();
       console.log('rawData = ', rawData);
-      let data = JSON.parse(rawData);
-      setUserList(data);
+      let data = rawData ? JSON.parse(rawData) : [];
+      setUserList(Array.isArray(data) ? data : []);
       setUserListOpen(true);
     } catch (error) {
       console.error('Error fetching residents:', error);
@@ -579,14 +595,15 @@ export default function ColumnTable({ tableData, columnsConfig, refreshData }) {
   // Memoize filtered data to prevent unnecessary re-computations
   const filteredData = React.useMemo(() => {
     if (searchTerm.trim() === '') {
-      return originalData;
+      return data;
     }
-    return originalData.filter((item) =>
+    const query = searchTerm.toLowerCase();
+    return data.filter((item) =>
       Object.values(item).some((value) =>
-        String(value).toLowerCase().includes(searchTerm.toLowerCase()),
+        String(value ?? '').toLowerCase().includes(query),
       ),
     );
-  }, [searchTerm, originalData]);
+  }, [searchTerm, data]);
 
   // Debounced search handler
   const debouncedSetSearchTerm = React.useCallback(
@@ -646,7 +663,12 @@ export default function ColumnTable({ tableData, columnsConfig, refreshData }) {
     getSortedRowModel: getSortedRowModel(),
   });
 
-  const totalPages = Math.ceil(table.getRowModel().rows.length / rowsPerPage);
+  const totalPages = Math.max(1, Math.ceil(table.getRowModel().rows.length / rowsPerPage));
+  React.useEffect(() => {
+    if (currentPage > totalPages) {
+      setCurrentPage(totalPages);
+    }
+  }, [currentPage, totalPages]);
   const paginatedRows = table
     .getRowModel()
     .rows.slice((currentPage - 1) * rowsPerPage, currentPage * rowsPerPage);
@@ -682,6 +704,31 @@ export default function ColumnTable({ tableData, columnsConfig, refreshData }) {
       <Flex px="25px" mb="8px" justifyContent="space-between" align="center">
         <Flex align="center" gap="8px" flexWrap="wrap">
           <Button
+            leftIcon={<FiPlus />}
+            variant="darkBrand"
+            color="white"
+            fontSize="sm"
+            fontWeight="500"
+            borderRadius="10px"
+            px="15px"
+            py="5px"
+            onClick={() => {
+              setError([]);
+              setNewUser({
+                apartmentNumber: '',
+                roomNumber: '',
+                floor: '',
+                area: '',
+                type: '',
+                status: 'VACANT',
+              });
+              setMode('create');
+              onOpen();
+            }}
+          >
+            New Apartment
+          </Button>
+          <Button
             leftIcon={isAllSelected ? <FiXSquare /> : <FiCheckSquare />}
             variant="darkBrand"
             color="white"
@@ -707,6 +754,32 @@ export default function ColumnTable({ tableData, columnsConfig, refreshData }) {
           >
             Set Status
           </Button>
+          <Button
+            leftIcon={<FiFilter />}
+            variant="darkBrand"
+            color="white"
+            fontSize="sm"
+            fontWeight="500"
+            borderRadius="10px"
+            px="15px"
+            py="5px"
+            onClick={onFilterOpen}
+          >
+            Filter
+          </Button>
+          <Button
+            leftIcon={<FiDownload />}
+            variant="darkBrand"
+            color="white"
+            fontSize="sm"
+            fontWeight="500"
+            borderRadius="10px"
+            px="15px"
+            py="5px"
+            onClick={handleExport}
+          >
+            Export
+          </Button>
         </Flex>
         <Box w={{ base: '100%', md: '300px' }}>
           <Input
@@ -722,7 +795,7 @@ export default function ColumnTable({ tableData, columnsConfig, refreshData }) {
 
       {isVisible && (
         <>
-          {isLoading || !tableData || tableData.length === 0 ? (
+          {isLoading ? (
             <Flex 
               justify="center" 
               align="center" 
@@ -740,6 +813,17 @@ export default function ColumnTable({ tableData, columnsConfig, refreshData }) {
               />
               <Text color={textColor} fontSize="md">
                 Loading apartment data...
+              </Text>
+            </Flex>
+          ) : filteredData.length === 0 ? (
+            <Flex
+              justify="center"
+              align="center"
+              py="20px"
+              minH="200px"
+            >
+              <Text color={textColor} fontSize="md">
+                No apartments found.
               </Text>
             </Flex>
           ) : (

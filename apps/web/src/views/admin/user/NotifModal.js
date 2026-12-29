@@ -18,7 +18,7 @@ import {
   Text,
   useToast,
   Spinner,
-  Image,
+  Avatar,
 } from '@chakra-ui/react';
 import { CheckIcon } from '@chakra-ui/icons';
 import axios from 'axios';
@@ -37,11 +37,12 @@ const NotificationModal = ({ isOpen, onClose }) => {
   const toast = useToast();
 
   useEffect(() => {
+    if (!isOpen) return;
     const storedIds = JSON.parse(localStorage.getItem('ids') || '[]');
     setSelectedIds(storedIds);
     fetchUsers(storedIds);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [isOpen]);
 
   const fetchUsers = async (storedIds = []) => {
     setIsFetching(true);
@@ -166,13 +167,11 @@ const NotificationModal = ({ isOpen, onClose }) => {
           isClosable: true,
         });
 
-        setTimeout(() => {
-          setMessage('');
-          setSelectedIds([]);
-          setIsSelectAll(false);
-          setIsSent(false);
-          onClose();
-        }, 1000);
+        setMessage('');
+        setSelectedIds([]);
+        setIsSelectAll(false);
+        setIsSent(false);
+        onClose();
       }
     } catch (error) {
       toast({
@@ -267,14 +266,9 @@ const NotificationModal = ({ isOpen, onClose }) => {
                       mr="12px"
                       isDisabled={isFetching || isSending}
                     />
-                    <Image
-                      src={
-                        user.gender === 'male'
-                          ? 'https://randomuser.me/api/portraits/men/' + (user.id % 100) + '.jpg'
-                          : 'https://randomuser.me/api/portraits/women/' + (user.id % 100) + '.jpg'
-                      }
-                      boxSize="40px"
-                      borderRadius="full"
+                    <Avatar
+                      name={user.fullName || user.name}
+                      size="sm"
                       mr="12px"
                     />
                     <Box>

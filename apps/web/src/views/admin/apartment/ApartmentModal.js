@@ -197,6 +197,7 @@ const AppartmentModal = ({ isOpen, onClose, mode, userData, onSubmit, error }) =
                                   Floor<Text color={brandStars}>*</Text>
                               </FormLabel>
                               <Input
+                                  type={mode === 'view' ? 'text' : 'number'}
                                   name="floor"
                                   isRequired={true}
                                   variant="auth"
@@ -221,6 +222,7 @@ const AppartmentModal = ({ isOpen, onClose, mode, userData, onSubmit, error }) =
                                   Area (m²)<Text color={brandStars}>*</Text>
                               </FormLabel>
                               <Input
+                                  type={mode === 'view' ? 'text' : 'number'}
                                   name="area"
                                   isRequired={true}
                                   variant="auth"
@@ -290,7 +292,7 @@ const AppartmentModal = ({ isOpen, onClose, mode, userData, onSubmit, error }) =
                                   </>
                               )}
 
-                              {error && (
+                              {Array.isArray(error) && error.length > 0 && (
                                   <Box ms="4px" mb="8px">
                                       {error.map((errMsg, index) => (
                                           <Text

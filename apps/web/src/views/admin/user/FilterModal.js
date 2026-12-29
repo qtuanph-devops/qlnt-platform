@@ -86,12 +86,10 @@ import {
           });
         }
         setFilterSuccess(true);
-        setTimeout(() => {
-          setIsFiltering(false);
-          setFilterSuccess(false);
-          onFilterSuccess(newData);
-          onClose();
-        }, 1000);
+        setIsFiltering(false);
+        setFilterSuccess(false);
+        onFilterSuccess(newData);
+        onClose();
       } catch (error) {
         console.error('Error fetching users:', error);
         const errorMessage = error.message || 'An error occurred while applying filters.';

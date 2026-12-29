@@ -228,7 +228,7 @@ import {
     const toast = useToast();
     const [data, setData] = React.useState([]);
     const [originalData, setOriginalData] = React.useState([]);
-    const [error, setError] = React.useState('');
+    const [error, setError] = React.useState([]);
     const [currentPage, setCurrentPage] = React.useState(1);
     const [isVisible, setIsVisible] = React.useState(true);
     const [isLoading, setIsLoading] = React.useState(true);
@@ -349,7 +349,7 @@ import {
         const rawData = await response.text();
         console.log('Raw response:', rawData);
   
-        if (rawData === expectedResponse) {
+        if (rawData === expectedResponse || response.ok) {
           toast({
             title: successTitle,
             status: 'success',
@@ -401,11 +401,20 @@ import {
   
     const handleSubmit = async (formData) => {
       setIsLoading(true);
+      const payload = {
+        ...formData,
+        apartmentNumber: (formData.apartmentNumber || '').trim(),
+        description: (formData.description || '').trim(),
+        amount:
+          formData.amount === '' || formData.amount === null || formData.amount === undefined
+            ? null
+            : Number(formData.amount),
+      };
       if (mode === 'create') {
         await submitUserData(
           `${API_BASE_URL}/api/admin/bills`,
           'POST',
-          formData,
+          payload,
           'Bill added successfully',
           'Creation Successful!',
         );
@@ -413,7 +422,7 @@ import {
         await submitUserData(
           `${API_BASE_URL}/api/admin/bills/edit/${idEdit}`,
           'PUT',
-          formData,
+          payload,
           'Bill updated successfully',
           'Updating Successful!',
         );
@@ -471,7 +480,10 @@ import {
         );
         const rawData = await response.json();
         console.log('rawData = ', rawData);
-        setNewUser(rawData);
+        setNewUser({
+          ...rawData,
+          dueDate: rawData.dueDate ? String(rawData.dueDate).slice(0, 10) : '',
+        });
         setMode('edit');
         setIdEdit(id);
         onOpen();
@@ -619,8 +631,20 @@ import {
       [columnsConfig, textColor, selectedRows],
     );
   
+    const filteredData = React.useMemo(() => {
+      if (searchTerm.trim() === '') {
+        return data;
+      }
+      const query = searchTerm.toLowerCase();
+      return data.filter((item) =>
+        Object.values(item).some((value) =>
+          String(value ?? '').toLowerCase().includes(query),
+        ),
+      );
+    }, [searchTerm, data]);
+
     const table = useReactTable({
-      data,
+      data: filteredData,
       columns,
       state: { sorting },
       onSortingChange: setSorting,
@@ -628,7 +652,12 @@ import {
       getSortedRowModel: getSortedRowModel(),
     });
   
-    const totalPages = Math.ceil(table.getRowModel().rows.length / rowsPerPage);
+    const totalPages = Math.max(1, Math.ceil(table.getRowModel().rows.length / rowsPerPage));
+    React.useEffect(() => {
+      if (currentPage > totalPages) {
+        setCurrentPage(totalPages);
+      }
+    }, [currentPage, totalPages]);
     const paginatedRows = table
       .getRowModel()
       .rows.slice((currentPage - 1) * rowsPerPage, currentPage * rowsPerPage);
@@ -703,6 +732,45 @@ import {
             >
               {isAllSelected ? 'Deselect All' : 'Select All'}
             </Button>
+            <Button
+              leftIcon={<FiEdit />}
+              variant="darkBrand"
+              color="white"
+              fontSize="sm"
+              fontWeight="500"
+              borderRadius="10px"
+              px="15px"
+              py="5px"
+              onClick={handleSetStatus}
+            >
+              Set Status
+            </Button>
+            <Button
+              leftIcon={<FiFilter />}
+              variant="darkBrand"
+              color="white"
+              fontSize="sm"
+              fontWeight="500"
+              borderRadius="10px"
+              px="15px"
+              py="5px"
+              onClick={onFilterOpen}
+            >
+              Filter
+            </Button>
+            <Button
+              leftIcon={<FiDownload />}
+              variant="darkBrand"
+              color="white"
+              fontSize="sm"
+              fontWeight="500"
+              borderRadius="10px"
+              px="15px"
+              py="5px"
+              onClick={handleExport}
+            >
+              Export
+            </Button>
           </Flex>
           <Box w={{ base: '100%', md: '300px' }}>
             <Input
@@ -718,7 +786,7 @@ import {
   
         {isVisible && (
           <>
-            {isLoading || !tableData || tableData.length === 0 ? (
+            {isLoading ? (
               <Flex
                 justify="center"
                 align="center"
@@ -736,6 +804,17 @@ import {
                 />
                 <Text color={textColor} fontSize="md">
                   Loading bill data...
+                </Text>
+              </Flex>
+            ) : filteredData.length === 0 ? (
+              <Flex
+                justify="center"
+                align="center"
+                py="20px"
+                minH="200px"
+              >
+                <Text color={textColor} fontSize="md">
+                  No bills found.
                 </Text>
               </Flex>
             ) : (

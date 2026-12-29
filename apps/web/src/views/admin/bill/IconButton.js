@@ -20,7 +20,7 @@ const ActionsCell = ({ row, setData, toast, handleEdit, handleView }) => {
         return;
       }
 
-      await fetch(`${API_BASE_URL}/api/admin/bills/${row.id}`, {
+      const response = await fetch(`${API_BASE_URL}/api/admin/bills/${row.id}`, {
         method: 'DELETE',
         headers: {
           Authorization: `Bearer ${token}`,
@@ -28,26 +28,36 @@ const ActionsCell = ({ row, setData, toast, handleEdit, handleView }) => {
         },
       });
 
+      if (!response.ok) {
+        const rawText = await response.text();
+        let errMsg = 'Failed to delete bill.';
+        try {
+          const parsed = JSON.parse(rawText);
+          errMsg = parsed.error || parsed.message || errMsg;
+        } catch {
+          if (rawText) errMsg = rawText;
+        }
+        throw new Error(errMsg);
+      }
+
       setStatus('success');
-      setTimeout(() => {
-        setData((prevData) => prevData.filter((user) => user.id !== row.id));
-      }, 1000);
+      setData((prevData) => prevData.filter((bill) => bill.id !== row.id));
 
       toast({
         title: 'Bill deleted',
         description: `Bill with ID: ${row.id} has been deleted successfully.`,
         status: 'success',
-        duration: 500,
+        duration: 2000,
         isClosable: true,
       });
     } catch (error) {
-      console.error('Error deleting user:', error);
+      console.error('Error deleting bill:', error);
       setStatus('idle');
       toast({
         title: 'Deletion failed!',
-        description: 'An error occurred while deleting the user.',
+        description: error.message || 'An error occurred while deleting the bill.',
         status: 'error',
-        duration: 2000,
+        duration: 3000,
         isClosable: true,
       });
     }

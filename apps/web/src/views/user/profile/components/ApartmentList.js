@@ -6,7 +6,7 @@ import UserListModal from './UserListModal';
 import BillListModal from './BillListModal';
 import AppartmentModal from "./ApartmentDetailModal";
 const API_BASE_URL = process.env.REACT_APP_API_BASE_URL;
-const ApartmentList = ({ apartmentNumbers: apartmentNumbersProp }) => {
+const ApartmentList = ({ apartmentNumbers: apartmentNumbersProp, managed = false, ...rest }) => {
   const [apartmentNumbers, setApartmentNumbers] = useState(apartmentNumbersProp || []);
   const [detailCache, setDetailCache] = useState({});
   const [residents, setResidents] = useState([]);
@@ -26,6 +26,10 @@ const ApartmentList = ({ apartmentNumbers: apartmentNumbersProp }) => {
   const [isApartmentOpen, setApartmentOpen] = useState(false);
 
   useEffect(() => {
+    if (managed) {
+      setApartmentNumbers(Array.isArray(apartmentNumbersProp) ? apartmentNumbersProp : []);
+      return;
+    }
     if (Array.isArray(apartmentNumbersProp)) {
       setApartmentNumbers(apartmentNumbersProp);
       return;
@@ -48,7 +52,7 @@ const ApartmentList = ({ apartmentNumbers: apartmentNumbersProp }) => {
     };
 
     fetchUserData();
-  }, [apartmentNumbersProp]);
+  }, [apartmentNumbersProp, managed]);
 
   const loadApartmentDetail = async (apartmentNumber) => {
     if (detailCache[apartmentNumber]) {
@@ -102,7 +106,7 @@ const ApartmentList = ({ apartmentNumbers: apartmentNumbersProp }) => {
   const bgColor = useColorModeValue("gray.100", "gray.700");
 
   return (
-    <Card mb={{ base: "0px", "2xl": "20px" }}>
+    <Card mb={{ base: "0px", "2xl": "20px" }} {...rest}>
       <Text
         color={textColorPrimary}
         fontWeight="bold"
@@ -113,7 +117,11 @@ const ApartmentList = ({ apartmentNumbers: apartmentNumbersProp }) => {
         Your Apartments
       </Text>
       <VStack align="start" spacing={3} width="full">
-        {apartmentNumbers.map((number, index) => (
+        {apartmentNumbers.length === 0 ? (
+          <Text color={textColorSecondary} fontSize="sm">
+            No apartments assigned.
+          </Text>
+        ) : apartmentNumbers.map((number, index) => (
           <Box
             key={index}
             display="flex"

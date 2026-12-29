@@ -18,6 +18,7 @@ import {
   } from '@chakra-ui/react';
   import { useState, useEffect } from 'react';
   import { WarningIcon } from '@chakra-ui/icons'; 
+  import { formatBillType, formatCurrency, formatDate } from 'utils/formatters';
   
   const BillModal = ({ isOpen, onClose, mode, userData, onSubmit, error }) => {
     const brandStars = useColorModeValue('brand.500', 'brand.400');
@@ -32,12 +33,15 @@ import {
     useEffect(() => {
       console.log("userData in useEffect:", userData); // Kiểm tra dữ liệu truyền vào
       if (mode === 'edit' || mode === 'view') {
-        setFormData(userData);
+        setFormData({
+          ...userData,
+          dueDate: userData?.dueDate ? String(userData.dueDate).slice(0, 10) : '',
+        });
       } else {
         setFormData({
             ...(mode !== 'non' ? { apartmentNumber: '' } : {}), 
             ...(mode !== 'non' ? { billType: 'FIXED_COST' } : {}), 
-            ...(mode !== 'non' ? { description: '  ' } : {}), 
+            ...(mode !== 'non' ? { description: '' } : {}), 
             ...(mode !== 'non' ? { amount: '' } : {}), 
             ...(mode !== 'non' ? { dueDate: '' } : {}), 
         });
@@ -121,6 +125,10 @@ import {
                     >
                       <option value="FIXED_COST">FIXED_COST</option>
                       <option value="SERVICE_COST">SERVICE_COST</option>
+                      <option value="ELECTRICITY">ELECTRICITY</option>
+                      <option value="WATER">WATER</option>
+                      <option value="CONTRIBUTION">CONTRIBUTION</option>
+                      <option value="OTHER">OTHER</option>
                     </Select>
                     </>
                   )}
@@ -146,7 +154,7 @@ import {
                         mb="24px"
                         fontWeight="500"
                         size="lg"
-                        value={formData.billType}
+                        value={formatBillType(formData.billType)}
                         onChange={handleChange}
                         isReadOnly={mode === 'view'}
                       />
@@ -163,9 +171,10 @@ import {
                         color={textColor}
                         mb="8px"
                       >
-                        Due Date (YYYY-MM-DD)<Text color={brandStars}>*</Text>
+                        Due Date<Text color={brandStars}>*</Text>
                       </FormLabel>
                       <Input
+                        type={mode === 'view' ? 'text' : 'date'}
                         name="dueDate"
                         isRequired={true}
                         variant="auth"
@@ -174,7 +183,13 @@ import {
                         mb="24px"
                         fontWeight="500"
                         size="lg"
-                        value={formData.dueDate}
+                        value={
+                          mode === 'view'
+                            ? formatDate(formData.dueDate)
+                            : formData.dueDate
+                              ? String(formData.dueDate).slice(0, 10)
+                              : ''
+                        }
                         onChange={handleChange}
                         isReadOnly={mode === 'view'}
                       />
@@ -221,6 +236,7 @@ import {
                     Amount (VND)<Text color={brandStars}>*</Text>
                   </FormLabel>
                   <Input
+                    type={mode === 'view' ? 'text' : 'number'}
                     name="amount"
                     isRequired={true}
                     variant="auth"
@@ -229,12 +245,12 @@ import {
                     mb="24px"
                     fontWeight="500"
                     size="lg"
-                    value={formData.amount}
+                    value={mode === 'view' ? formatCurrency(formData.amount) : formData.amount}
                     onChange={handleChange}
                     isReadOnly={mode === 'view'}
                   />
 
-                  {error && (
+                  {Array.isArray(error) && error.length > 0 && (
                     <Box ms="4px" mb="8px">
                       {error.map((errMsg, index) => (
                         <Text

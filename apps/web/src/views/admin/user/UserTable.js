@@ -549,18 +549,6 @@ export default function ColumnTable({ tableData, columnsConfig, refreshData }) {
       };
   };
 
-  React.useEffect(() => {
-      setIsLoading(true);
-      if (Array.isArray(tableData) && tableData.length > 0) {
-          setOriginalData(tableData);
-          setData(tableData);
-          setIsLoading(false);
-      } else {
-          console.warn('tableData is not an array or is empty, showing loading state');
-          setIsLoading(true);
-      }
-  }, [tableData]);
-
   const handleFilterSuccess = (newData) => {
       setOriginalData(newData);
       setData(newData);
@@ -704,6 +692,9 @@ export default function ColumnTable({ tableData, columnsConfig, refreshData }) {
                   },
               },
           );
+          if (!response.ok) {
+              throw new Error('Failed to fetch user details');
+          }
           const rawData = await response.text();
           console.log('rawData from view = ', rawData);
           let data = JSON.parse(rawData);
@@ -735,9 +726,12 @@ export default function ColumnTable({ tableData, columnsConfig, refreshData }) {
                   },
               },
           );
+          if (!response.ok) {
+              throw new Error('Failed to fetch user for editing');
+          }
           const rawData = await response.json();
           console.log('rawData = ', rawData);
-          let data = rawData.resident;
+          let data = rawData.resident || rawData;
           if (data.name === 'admin') {
               toast({
                   title: 'Action blocked!',
@@ -911,7 +905,12 @@ export default function ColumnTable({ tableData, columnsConfig, refreshData }) {
       getSortedRowModel: getSortedRowModel(),
   });
 
-  const totalPages = Math.ceil(table.getRowModel().rows.length / rowsPerPage);
+  const totalPages = Math.max(1, Math.ceil(table.getRowModel().rows.length / rowsPerPage));
+  React.useEffect(() => {
+      if (currentPage > totalPages) {
+          setCurrentPage(totalPages);
+      }
+  }, [currentPage, totalPages]);
   const paginatedRows = table
       .getRowModel()
       .rows.slice((currentPage - 1) * rowsPerPage, currentPage * rowsPerPage);
@@ -1002,6 +1001,45 @@ export default function ColumnTable({ tableData, columnsConfig, refreshData }) {
                   >
                       Delete
                   </Button>
+                  <Button
+                      leftIcon={<FiBell />}
+                      variant="darkBrand"
+                      color="white"
+                      fontSize="sm"
+                      fontWeight="500"
+                      borderRadius="10px"
+                      px="15px"
+                      py="5px"
+                      onClick={handleBatchNotify}
+                  >
+                      Notify
+                  </Button>
+                  <Button
+                      leftIcon={<FiFilter />}
+                      variant="darkBrand"
+                      color="white"
+                      fontSize="sm"
+                      fontWeight="500"
+                      borderRadius="10px"
+                      px="15px"
+                      py="5px"
+                      onClick={onFilterOpen}
+                  >
+                      Filter
+                  </Button>
+                  <Button
+                      leftIcon={<FiDownload />}
+                      variant="darkBrand"
+                      color="white"
+                      fontSize="sm"
+                      fontWeight="500"
+                      borderRadius="10px"
+                      px="15px"
+                      py="5px"
+                      onClick={() => exportToExcel(toast)}
+                  >
+                      Export
+                  </Button>
               </Flex>
               <Box w={{ base: '100%', md: '300px' }}>
                   <Input
@@ -1017,7 +1055,7 @@ export default function ColumnTable({ tableData, columnsConfig, refreshData }) {
 
           {isVisible && (
               <>
-                  {isLoading || !tableData || tableData.length === 0 ? (
+                  {isLoading ? (
                       <Flex justify="center" align="center" py="20px">
                           <Spinner
                               thickness="4px"
@@ -1026,6 +1064,12 @@ export default function ColumnTable({ tableData, columnsConfig, refreshData }) {
                               color="blue.500"
                               size="xl"
                           />
+                      </Flex>
+                  ) : filteredData.length === 0 ? (
+                      <Flex justify="center" align="center" py="20px" minH="200px">
+                          <Text color={textColor} fontSize="md">
+                              No users found.
+                          </Text>
                       </Flex>
                   ) : (
                       <>
