@@ -5,11 +5,13 @@ import (
 	"encoding/json"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
 
 type fakeEpochCache struct {
+	mu      sync.Mutex
 	epochs  map[string]int
 	entries map[string][]byte
 	hits    int
@@ -24,6 +26,8 @@ func newFakeEpochCache() *fakeEpochCache {
 }
 
 func (c *fakeEpochCache) Epochs(_ context.Context, keys ...string) string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	parts := make([]string, len(keys))
 	for i, k := range keys {
 		parts[i] = strconv.Itoa(c.epochs[k])
@@ -32,18 +36,24 @@ func (c *fakeEpochCache) Epochs(_ context.Context, keys ...string) string {
 }
 
 func (c *fakeEpochCache) BumpEpoch(_ context.Context, fullKey string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	c.epochs[fullKey]++
 }
 
 func (c *fakeEpochCache) Get(_ context.Context, key string, dst any) bool {
+	c.mu.Lock()
 	raw, ok := c.entries[key]
+	c.mu.Unlock()
 	if !ok {
 		return false
 	}
 	if err := json.Unmarshal(raw, dst); err != nil {
 		return false
 	}
+	c.mu.Lock()
 	c.hits++
+	c.mu.Unlock()
 	return true
 }
 
@@ -52,8 +62,10 @@ func (c *fakeEpochCache) Set(_ context.Context, key string, val any, _ time.Dura
 	if err != nil {
 		return
 	}
+	c.mu.Lock()
 	c.entries[key] = raw
 	c.sets++
+	c.mu.Unlock()
 }
 
 func TestReportingCacheHitAndEpochInvalidation(t *testing.T) {
