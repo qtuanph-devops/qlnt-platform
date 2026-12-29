@@ -444,6 +444,8 @@ func writeServiceError(c *gin.Context, logger *slog.Logger, err error) {
 		platform.AbortWithError(c, http.StatusBadGateway, "property service unauthorized")
 	case errors.Is(err, domain.ErrHasPayments):
 		platform.AbortWithError(c, http.StatusConflict, "Không thể xóa hóa đơn đã có thanh toán")
+	case errors.Is(err, domain.ErrPaidBillCannotDelete):
+		platform.AbortWithError(c, http.StatusConflict, "Không thể xóa hóa đơn đã thanh toán")
 	case errors.Is(err, domain.ErrPaidBillImmutable):
 		platform.AbortWithError(c, http.StatusConflict, "Không thể thay đổi hóa đơn đã thanh toán")
 	case errors.Is(err, domain.ErrRequestTypeMismatch):
@@ -475,6 +477,8 @@ func writeInternalError(c *gin.Context, logger *slog.Logger, err error) {
 		platform.AbortWithError(c, http.StatusBadGateway, "property service unauthorized")
 	case errors.Is(err, domain.ErrHasPayments):
 		platform.AbortWithError(c, http.StatusConflict, "bill has payments")
+	case errors.Is(err, domain.ErrPaidBillCannotDelete):
+		platform.AbortWithError(c, http.StatusConflict, "paid bill cannot be deleted")
 	case errors.Is(err, domain.ErrPaidBillImmutable):
 		platform.AbortWithError(c, http.StatusConflict, "paid bill is immutable")
 	case errors.Is(err, domain.ErrRequestTypeMismatch):

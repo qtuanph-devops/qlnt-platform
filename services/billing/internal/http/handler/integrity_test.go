@@ -28,6 +28,25 @@ func TestDeleteBillWithPaymentsReturnsConflict(t *testing.T) {
 	}
 }
 
+func TestDeletePaidBillWithoutLedgerReturnsConflict(t *testing.T) {
+	repo := &stubRepository{
+		deleteFn: func(context.Context, int64) error { return domain.ErrPaidBillCannotDelete },
+	}
+	router := newRouter(t, repo, &fakeProperty{})
+	admin := signToken(t, testRoleAdmin)
+
+	for _, path := range []string{"/api/bills/1", "/api/admin/bills/1"} {
+		recorder := request(t, router, http.MethodDelete, path, admin, "")
+		if recorder.Code != http.StatusConflict {
+			t.Fatalf("%s status = %d body=%s", path, recorder.Code, recorder.Body.String())
+		}
+		if !strings.Contains(strings.ToLower(recorder.Body.String()), "delete") &&
+			!strings.Contains(recorder.Body.String(), "xóa") {
+			t.Fatalf("%s body = %s", path, recorder.Body.String())
+		}
+	}
+}
+
 func TestEditPaidBillReturnsConflict(t *testing.T) {
 	repo := &stubRepository{
 		updateFn: func(context.Context, int64, domain.UpdateBillInput) (*domain.Bill, error) {

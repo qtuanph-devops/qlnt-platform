@@ -16,7 +16,7 @@ info:
       `/api/user/apartment-detail`.
     - `mark-paid` yêu cầu `ROLE_ADMIN`; bill missing -> 404 JSON.
     - Validation admin trả Spring default error body.
-    - Payment ledger integrity: xóa bill có payment, sửa bill PAID/payment,
+    - Payment integrity: xóa bill PAID hoặc có payment, sửa bill PAID/payment,
       revert PAID có payment, và requestId reuse trả 409 `{error}`.
     - `floors` chấp nhận comma, `|`, `;`; batch/utility duplicate trả 400.
 servers:
@@ -139,9 +139,10 @@ paths:
       operationId: deleteBill
       summary: Xóa bill (idempotent)
       description: |
-        Yêu cầu ROLE_ADMIN. Idempotent với bill không tồn tại. Bill còn payment
-        ledger trả 409 và không bị xóa. Java core chỉ yêu cầu authenticated; đây
-        là deviation có chủ đích để chặn IDOR/leo thang quyền của ROLE_USER.
+        Yêu cầu ROLE_ADMIN. Idempotent với bill không tồn tại. Bill PAID hoặc
+        còn payment ledger trả 409 và không bị xóa. Java core chỉ yêu cầu
+        authenticated; đây là deviation có chủ đích để chặn IDOR/leo thang
+        quyền của ROLE_USER.
       responses:
         '200':
           description: Luôn trả success kể cả bill không tồn tại
@@ -238,6 +239,7 @@ paths:
       tags: [Admin Bills]
       operationId: adminDeleteBill
       summary: Xóa bill
+      description: Bill PAID hoặc còn payment ledger trả 409 và không bị xóa.
       responses:
         '204':
           description: Đã xóa hoặc không tồn tại
