@@ -25,9 +25,10 @@ import {
     const itemsPerPage = 5;
     const [currentPage, setCurrentPage] = useState(1);
   
-    const totalPages = Math.ceil(users.length / itemsPerPage);
+    const safeUsers = Array.isArray(users) ? users : [];
+    const totalPages = Math.max(1, Math.ceil(safeUsers.length / itemsPerPage));
     const startIndex = (currentPage - 1) * itemsPerPage;
-    const displayedUsers = users.slice(startIndex, startIndex + itemsPerPage);
+    const displayedUsers = safeUsers.slice(startIndex, startIndex + itemsPerPage);
   
     return (
       <Modal isOpen={isOpen} onClose={onClose} size="6xl">
@@ -50,7 +51,13 @@ import {
                 </Tr>
               </Thead>
               <Tbody>
-                {displayedUsers.map((user) => (
+                {displayedUsers.length === 0 ? (
+                  <Tr>
+                    <Td colSpan={7} textAlign="center" color="gray.500" fontSize="sm">
+                      No residents found in this apartment.
+                    </Td>
+                  </Tr>
+                ) : displayedUsers.map((user) => (
                   <Tr key={user.id}>
                     <Td color={textColor} fontSize="sm" fontWeight="700">{user.id}</Td>
                     <Td color={textColor} fontSize="sm" fontWeight="700">{user.fullName}</Td>
@@ -58,7 +65,7 @@ import {
                     <Td color={textColor} fontSize="sm" fontWeight="700">{user.phone}</Td>
                     <Td color={textColor} fontSize="sm" fontWeight="700">{user.age || "N/A"}</Td>
                     <Td color={textColor} fontSize="sm" fontWeight="700">{user.gender || "N/A"}</Td>
-                    <Td color={textColor} fontSize="sm" fontWeight="700">{user.apartmentNumbers.join(", ")}</Td>
+                    <Td color={textColor} fontSize="sm" fontWeight="700">{(user.apartmentNumbers || []).join(", ")}</Td>
 
                   </Tr>
                 ))}
@@ -81,7 +88,7 @@ import {
         
           key={index + 1}
           onClick={() => setCurrentPage(index + 1)}
-          variant={currentPage === index + 1 ? 'darkband' : 'outline'}
+          variant={currentPage === index + 1 ? 'solid' : 'outline'}
           color = 'dark'
         >
           {index + 1}

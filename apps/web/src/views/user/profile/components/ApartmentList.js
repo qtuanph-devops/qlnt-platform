@@ -6,8 +6,9 @@ import UserListModal from './UserListModal';
 import BillListModal from './BillListModal';
 import AppartmentModal from "./ApartmentDetailModal";
 const API_BASE_URL = process.env.REACT_APP_API_BASE_URL;
-const ApartmentList = () => {
-  const [apartmentNumbers, setApartmentNumbers] = useState([]);
+const ApartmentList = ({ apartmentNumbers: apartmentNumbersProp, managed = false, ...rest }) => {
+  const [apartmentNumbers, setApartmentNumbers] = useState(apartmentNumbersProp || []);
+  const [detailCache, setDetailCache] = useState({});
   const [residents, setResidents] = useState([]);
   const [isUserListOpen, setUserListOpen] = useState(false);
 
@@ -15,18 +16,26 @@ const ApartmentList = () => {
   const [isBillsListOpen, setBillsListOpen] = useState(false);
 
   const [details, setDetails] = useState({
-           apartmentNumber: '', 
-           roomNumber: '', 
-           floor: '' , 
-           area: '', 
-           dateCreated: '',
-        });
+    apartmentNumber: '',
+    roomNumber: '',
+    floor: '',
+    area: '',
+    status: '',
+    type: '',
+  });
   const [isApartmentOpen, setApartmentOpen] = useState(false);
 
   useEffect(() => {
+    if (managed) {
+      setApartmentNumbers(Array.isArray(apartmentNumbersProp) ? apartmentNumbersProp : []);
+      return;
+    }
+    if (Array.isArray(apartmentNumbersProp)) {
+      setApartmentNumbers(apartmentNumbersProp);
+      return;
+    }
     const fetchUserData = async () => {
       try {
-        console.log('Đang fetch');
         const token = localStorage.getItem("token");
         const response = await fetch(`${API_BASE_URL}/api/user/home`, {
           method: "GET",
@@ -36,7 +45,6 @@ const ApartmentList = () => {
           }
         });
         const rawData = await response.json();
-        console.log('rawData = ', rawData);
         setApartmentNumbers(rawData.resident?.apartmentNumbers || []);
       } catch (error) {
         console.error("Error fetching user data:", error);
@@ -44,22 +52,30 @@ const ApartmentList = () => {
     };
 
     fetchUserData();
-  }, []);
+  }, [apartmentNumbersProp, managed]);
+
+  const loadApartmentDetail = async (apartmentNumber) => {
+    if (detailCache[apartmentNumber]) {
+      return detailCache[apartmentNumber];
+    }
+    const token = localStorage.getItem("token");
+    const response = await fetch(`${API_BASE_URL}/api/user/apartment-detail?apartmentNumber=${encodeURIComponent(apartmentNumber)}`, {
+      method: "GET",
+      headers: {
+        "Authorization": `Bearer ${token}`,
+        "Content-Type": "application/json"
+      }
+    });
+    const data = await response.json();
+    setDetailCache((prev) => ({ ...prev, [apartmentNumber]: data }));
+    return data;
+  };
 
   const handleViewResidents = async (apartmentNumber) => {
     try {
-      const token = localStorage.getItem("token");
-      const response = await fetch(`${API_BASE_URL}/api/user/apartment-detail?apartmentNumber=${apartmentNumber}`, {
-        method: "GET",
-        headers: {
-          "Authorization": `Bearer ${token}`,
-          "Content-Type": "application/json"
-        }
-      });
-      const data = await response.json();
-      setResidents(data.residents);
-      setUserListOpen(true)
-      console.log(`Residents for ${apartmentNumber}:`, data.residents);
+      const data = await loadApartmentDetail(apartmentNumber);
+      setResidents(data.residents || []);
+      setUserListOpen(true);
     } catch (error) {
       console.error("Error fetching residents:", error);
     }
@@ -67,41 +83,21 @@ const ApartmentList = () => {
 
   const handleViewApartment = async (apartmentNumber) => {
     try {
-      console.log("newnew")
-      const token = localStorage.getItem("token");
-      const response = await fetch(`${API_BASE_URL}/api/user/apartment-detail?apartmentNumber=${apartmentNumber}`, {
-        method: "GET",
-        headers: {
-          "Authorization": `Bearer ${token}`,
-          "Content-Type": "application/json"
-        }
-      });
-      const data = await response.json();
-      console.log('this' , data.apartment)
-      setDetails(data.apartment);
-      setApartmentOpen(true)
-      console.log(`Residents for ${apartmentNumber}:`, data.apartment);
+      const data = await loadApartmentDetail(apartmentNumber);
+      setDetails(data.apartment || {});
+      setApartmentOpen(true);
     } catch (error) {
-      console.error("Error fetching residents:", error);
+      console.error("Error fetching apartment detail:", error);
     }
   };
 
   const handleViewBill = async (apartmentNumber) => {
     try {
-      const token = localStorage.getItem("token");
-      const response = await fetch(`${API_BASE_URL}/api/user/apartment-detail?apartmentNumber=${apartmentNumber}`, {
-        method: "GET",
-        headers: {
-          "Authorization": `Bearer ${token}`,
-          "Content-Type": "application/json"
-        }
-      });
-      const data = await response.json();
-      setBills(data.bills);
-      setBillsListOpen(true)
-      console.log(`Residents for ${apartmentNumber}:`, data.bills);
+      const data = await loadApartmentDetail(apartmentNumber);
+      setBills(data.bills || []);
+      setBillsListOpen(true);
     } catch (error) {
-      console.error("Error fetching residents:", error);
+      console.error("Error fetching bills:", error);
     }
   };
 
@@ -110,7 +106,7 @@ const ApartmentList = () => {
   const bgColor = useColorModeValue("gray.100", "gray.700");
 
   return (
-    <Card mb={{ base: "0px", "2xl": "20px" }}>
+    <Card mb={{ base: "0px", "2xl": "20px" }} {...rest}>
       <Text
         color={textColorPrimary}
         fontWeight="bold"
@@ -121,7 +117,11 @@ const ApartmentList = () => {
         Your Apartments
       </Text>
       <VStack align="start" spacing={3} width="full">
-        {apartmentNumbers.map((number, index) => (
+        {apartmentNumbers.length === 0 ? (
+          <Text color={textColorSecondary} fontSize="sm">
+            No apartments assigned.
+          </Text>
+        ) : apartmentNumbers.map((number, index) => (
           <Box
             key={index}
             display="flex"

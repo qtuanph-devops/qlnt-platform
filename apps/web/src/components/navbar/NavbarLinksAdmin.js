@@ -1,4 +1,4 @@
-import { useEffect, useState, useCallback } from 'react';
+import { useEffect, useState, useCallback, useRef, useMemo } from 'react';
 import {
   Avatar,
   Button,
@@ -29,6 +29,7 @@ import { FaEthereum } from 'react-icons/fa';
 import { useNavigate } from 'react-router-dom';
 import { useToast } from '@chakra-ui/react';
 import routes from 'routes';
+import { formatDateTime, resolveNotificationRoute } from 'utils/formatters';
 const API_BASE_URL = process.env.REACT_APP_API_BASE_URL;
 
 export default function HeaderLinks(props) {
@@ -59,6 +60,30 @@ export default function HeaderLinks(props) {
   const [deletingIds, setDeletingIds] = useState({});
   const [markAllStatus, setMarkAllStatus] = useState('idle'); // Thêm state cho Mark all read
 
+  // Keep the latest notifications in a ref so the polling callback does not
+  // depend on state. Depending on notifications.unreadNotifications recreated
+  // the callback after every poll, which re-ran the effect and caused a tight
+  // request loop.
+  const notificationsRef = useRef(notifications);
+  useEffect(() => {
+    notificationsRef.current = notifications;
+  }, [notifications]);
+
+  // Decode current user identity from JWT token once per token change.
+  const currentUser = useMemo(() => {
+    try {
+      const token = localStorage.getItem('token');
+      if (!token) return { name: 'Admin', isAdmin: false };
+      const decoded = jwtDecode(token);
+      const role = decoded?.role || decoded?.authorities?.[0]?.authority || '';
+      const name = decoded?.sub || decoded?.username || decoded?.name || 'Admin';
+      const isAdmin = role === 'ROLE_ADMIN' || role === 'ADMIN';
+      return { name, isAdmin };
+    } catch {
+      return { name: 'Admin', isAdmin: false };
+    }
+  }, []);
+
   // Fetch notifications
   const fetchNotifications = useCallback(async () => {
     try {
@@ -71,11 +96,15 @@ export default function HeaderLinks(props) {
           Authorization: `Bearer ${token}`,
         },
       });
+      if (!response.ok) return;
       const data = await response.json();
+      const unreadList = Array.isArray(data?.unreadNotifications) ? data.unreadNotifications : [];
+      const readList = Array.isArray(data?.readNotifications) ? data.readNotifications : [];
 
       // Check for new notifications
-      const newUnread = data.unreadNotifications.filter(
-        (newNotif) => !notifications.unreadNotifications.some(
+      const previous = notificationsRef.current;
+      const newUnread = unreadList.filter(
+        (newNotif) => !previous.unreadNotifications.some(
           (oldNotif) => oldNotif.id === newNotif.id
         )
       );
@@ -88,11 +117,15 @@ export default function HeaderLinks(props) {
         });
       }
 
-      setNotifications(data);
+      setNotifications({
+        unreadNotifications: unreadList,
+        readNotifications: readList,
+        unreadCount: typeof data?.unreadCount === 'number' ? data.unreadCount : unreadList.length,
+      });
     } catch (error) {
       console.error('Error fetching notifications:', error);
     }
-  }, [notifications.unreadNotifications, toast]);
+  }, [toast]);
 
   // Initial fetch and polling
   useEffect(() => {
@@ -246,17 +279,19 @@ export default function HeaderLinks(props) {
         };
       });
   
-      if (linkHeader && linkAPI) {
-        toast({
-          title: `Redirecting to ${linkHeader}...`,
-          status: 'info',
-          duration: 2000,
-          isClosable: true,
-        });
-
+      const targetRoute = resolveNotificationRoute(linkAPI, role);
+      if (targetRoute) {
+        if (linkHeader) {
+          toast({
+            title: `Redirecting to ${linkHeader}...`,
+            status: 'info',
+            duration: 1200,
+            isClosable: true,
+          });
+        }
         setTimeout(() => {
-          navigate(linkAPI);
-        }, 2000); // Delay đúng bằng thời gian toast
+          navigate(targetRoute);
+        }, 200);
       }
   
     } catch (error) {
@@ -268,17 +303,11 @@ export default function HeaderLinks(props) {
         isClosable: true,
       });
 
-      if (linkHeader && linkAPI) {
-        toast({
-          title: `Redirecting to ${linkHeader}...`,
-          status: 'info',
-          duration: 2000,
-          isClosable: true,
-        });
-
+      const targetRoute = resolveNotificationRoute(linkAPI, role);
+      if (targetRoute) {
         setTimeout(() => {
-          navigate(linkAPI);
-        }, 2000);
+          navigate(targetRoute);
+        }, 200);
       }
     }
   };
@@ -289,13 +318,13 @@ export default function HeaderLinks(props) {
         title: 'Logout successful!',
         description: 'You will be redirected shortly...',
         status: 'success',
-        duration: 2000,
+        duration: 1000,
         isClosable: true,
       });
       setTimeout(() => {
         localStorage.clear();
         navigate('/auth/sign-in');
-      }, 2000);
+      }, 200);
     } catch (error) {
       console.error('Logout Error:', error);
     }
@@ -425,12 +454,12 @@ export default function HeaderLinks(props) {
                 position="relative"
                 onClick={(e) => handleNotificationClick(notification, e)}
               >
-                <Flex direction="column">
+                <Flex direction="column" pe="28px">
                   <Text fontSize="sm" fontWeight="600" color={textColor}>
                     {notification.message}
                   </Text>
                   <Text fontSize="xs" color="gray.500">
-                    {new Date(notification.createdAt).toLocaleString()}
+                    {formatDateTime(notification.createdAt)}
                   </Text>
                 </Flex>
                 <Icon
@@ -474,12 +503,12 @@ export default function HeaderLinks(props) {
                 position="relative"
                 onClick={(e) => handleNotificationClick(notification, e)}
               >
-                <Flex direction="column">
+                <Flex direction="column" pe="28px">
                   <Text fontSize="sm" color="gray.600">
                     {notification.message}
                   </Text>
                   <Text fontSize="xs" color="gray.400">
-                    {new Date(notification.createdAt).toLocaleString()}
+                    {formatDateTime(notification.createdAt)}
                   </Text>
                 </Flex>
                 <Icon
@@ -600,7 +629,7 @@ export default function HeaderLinks(props) {
           <Avatar
             _hover={{ cursor: 'pointer' }}
             color="white"
-            name="Adela Parkson"
+            name={currentUser.name}
             bg="#11047A"
             size="sm"
             w="40px"
@@ -636,6 +665,7 @@ export default function HeaderLinks(props) {
               _focus={{ bg: 'none' }}
               borderRadius="8px"
               px="14px"
+              onClick={() => navigate(currentUser.isAdmin ? '/admin/profile' : '/user/profile-user')}
             >
               <Text fontSize="sm">Profile Settings</Text>
             </MenuItem>

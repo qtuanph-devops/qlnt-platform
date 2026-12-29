@@ -1,0 +1,28 @@
+[
+  {
+    "id": 102,
+    "fullName": "Trần Thị Bình",
+    "email": "binh.tran@example.com",
+    "phone": "0901000002",
+    "age": 29,
+    "gender": "FEMALE",
+    "apartmentNumbers": [
+      "A0003"
+    ],
+    "role": "RESIDENT",
+    "status": "THUONGTRU"
+  },
+  {
+    "id": 103,
+    "fullName": "Lê Văn Cường",
+    "email": "cuong.le@example.com",
+    "phone": "0901000003",
+    "age": 41,
+    "gender": "MALE",
+    "apartmentNumbers": [
+      "A0003"
+    ],
+    "role": "RESIDENT",
+    "status": "TAMTRU"
+  }
+]

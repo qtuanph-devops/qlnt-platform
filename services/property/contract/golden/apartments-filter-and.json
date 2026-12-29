@@ -1,0 +1,32 @@
+[
+  {
+    "id": 1,
+    "apartmentNumber": "A0001",
+    "roomNumber": "101",
+    "floor": 1,
+    "area": 20.0,
+    "status": "VACANT",
+    "type": "KIOT",
+    "residentName": ""
+  },
+  {
+    "id": 2,
+    "apartmentNumber": "A0002",
+    "roomNumber": "102",
+    "floor": 1,
+    "area": 25.5,
+    "status": "RENT",
+    "type": "KIOT",
+    "residentName": "Nguyễn Văn An"
+  },
+  {
+    "id": 4,
+    "apartmentNumber": "A0004",
+    "roomNumber": "202",
+    "floor": 2,
+    "area": 68.75,
+    "status": "VACANT",
+    "type": "STANDARD",
+    "residentName": ""
+  }
+]

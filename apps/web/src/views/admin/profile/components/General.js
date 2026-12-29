@@ -96,7 +96,8 @@ export default function GeneralInformation(props) {
       
         // Kiểm tra nếu request không thành công
         if (!responsePost.ok) {
-          setError(responseData.error || "Có lỗi xảy ra!");
+          // ChangePassModal renders a list, so keep the error state an array.
+          setError([responseData.error || "Có lỗi xảy ra!"]);
           return;
         }
         onClose();
@@ -111,7 +112,7 @@ export default function GeneralInformation(props) {
       });
       } catch (error) {
         console.error("Lỗi khi gọi API:", error);
-        setError("Lỗi kết nối đến server!");
+        setError(["Lỗi kết nối đến server!"]);
       }
     } catch (error) {
       console.error("Error in handleSubmit:", error);

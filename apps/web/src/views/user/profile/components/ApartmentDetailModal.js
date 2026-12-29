@@ -43,9 +43,8 @@ import {
         <ModalOverlay />
         <ModalContent>
           <ModalHeader>
-               'Your Apartment Detail'
-  
-          </ModalHeader>
+          Your Apartment Detail
+        </ModalHeader>
           <ModalCloseButton />
           <ModalBody>
             <Flex direction="row" w="100%" gap="20px">
@@ -153,7 +152,7 @@ import {
                     isReadOnly={true}
                   />
 
-<FormLabel
+                  <FormLabel
                     display="flex"
                     ms="4px"
                     fontSize="sm"
@@ -161,19 +160,39 @@ import {
                     color={textColor}
                     mb="8px"
                   >
-                    Date Created<Text color={brandStars}>*</Text>
+                    Status
                   </FormLabel>
                   <Input
-                    name="dateCreated"
-                    isRequired={true}
+                    name="status"
                     variant="auth"
                     fontSize="sm"
                     ms={{ base: '0px', md: '0px' }}
                     mb="24px"
                     fontWeight="500"
                     size="lg"
-                    value={formData.area}
-                    onChange={handleChange}
+                    value={formData.status || '-'}
+                    isReadOnly={true}
+                  />
+
+                  <FormLabel
+                    display="flex"
+                    ms="4px"
+                    fontSize="sm"
+                    fontWeight="500"
+                    color={textColor}
+                    mb="8px"
+                  >
+                    Type
+                  </FormLabel>
+                  <Input
+                    name="type"
+                    variant="auth"
+                    fontSize="sm"
+                    ms={{ base: '0px', md: '0px' }}
+                    mb="24px"
+                    fontWeight="500"
+                    size="lg"
+                    value={formData.type || '-'}
                     isReadOnly={true}
                   />
 

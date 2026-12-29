@@ -31,7 +31,7 @@ const ActionsCell = ({ row, setData, toast, handleEdit, handleView, tableData })
         return;
       }
 
-      await fetch(`${API_BASE_URL}/api/admin/users/delete/${row.id}`, {
+      const response = await fetch(`${API_BASE_URL}/api/admin/users/delete/${row.id}`, {
         method: 'POST',
         headers: {
           Authorization: `Bearer ${token}`,
@@ -39,17 +39,26 @@ const ActionsCell = ({ row, setData, toast, handleEdit, handleView, tableData })
         },
       });
 
-      setStatus('success'); // Chuyển icon thành check-circle
+      if (!response.ok) {
+        const rawText = await response.text();
+        let errMsg = 'Failed to delete user.';
+        try {
+          const parsed = JSON.parse(rawText);
+          errMsg = parsed.error || parsed.message || errMsg;
+        } catch {
+          if (rawText) errMsg = rawText;
+        }
+        throw new Error(errMsg);
+      }
 
-      setTimeout(() => {
-        setData((prevData) => prevData.filter((user) => user.id !== row.id));
-      }, 1000); // 1s sau mới xóa hàng
+      setStatus('success'); // Chuyển icon thành check-circle
+      setData((prevData) => prevData.filter((user) => user.id !== row.id));
 
       toast({
         title: 'User deleted',
         description: `User with ID: ${row.id} has been deleted successfully.`,
         status: 'success',
-        duration: 500,
+        duration: 2000,
         isClosable: true,
       });
     } catch (error) {
@@ -57,9 +66,9 @@ const ActionsCell = ({ row, setData, toast, handleEdit, handleView, tableData })
       setStatus('idle'); // Trả lại icon Delete nếu lỗi
       toast({
         title: 'Deletion failed!',
-        description: 'An error occurred while deleting the user.',
+        description: error.message || 'An error occurred while deleting the user.',
         status: 'error',
-        duration: 2000,
+        duration: 3000,
         isClosable: true,
       });
     }

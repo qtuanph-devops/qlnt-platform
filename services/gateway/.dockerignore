@@ -1,0 +1,14 @@
+.git
+.gitignore
+.golangci.yml
+.env
+.env.*
+bin/
+dist/
+coverage.*
+*.test
+docs/
+contract/
+scripts/
+Makefile
+README.md

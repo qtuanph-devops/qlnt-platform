@@ -1,0 +1,22 @@
+[
+  {
+    "id": 1,
+    "apartmentNumber": "A0001",
+    "roomNumber": "101",
+    "floor": 1,
+    "area": 20.0,
+    "status": "VACANT",
+    "type": "KIOT",
+    "residentName": ""
+  },
+  {
+    "id": 3,
+    "apartmentNumber": "A0003",
+    "roomNumber": "201",
+    "floor": 2,
+    "area": 45.0,
+    "status": "OCCUPIED",
+    "type": "STANDARD",
+    "residentName": "Trần Thị Bình, Lê Văn Cường"
+  }
+]

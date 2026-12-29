@@ -10,12 +10,12 @@ import ChangePassModal from "./ChangePassModal";
 const API_BASE_URL = process.env.REACT_APP_API_BASE_URL;
 // Assets
 export default function GeneralInformation(props) {
-  const { ...rest } = props;
+  const { resident: residentProp, managed = false, ...rest } = props;
   const toast = useToast(); // 🔹 Hook để hiển thị thông báo
   const [error, setError] = React.useState('');
   const [mode, setMode] = React.useState('');
   const { isOpen, onOpen, onClose } = useDisclosure(); // Điều khiển modal
-    const [newUser, setNewUser] = React.useState({
+  const [newUser] = React.useState({
       name: '',
       password: '',
       role: '',
@@ -26,14 +26,20 @@ export default function GeneralInformation(props) {
       email: '',
       apartmentId: '',
     });
-  // Chakra Color Mode
 
-  const [user, setUser] = useState({});
+  const [user, setUser] = useState(residentProp || {});
 
   useEffect(() => {
+    if (managed) {
+      setUser(residentProp || {});
+      return;
+    }
+    if (residentProp) {
+      setUser(residentProp);
+      return;
+    }
     const fetchUserData = async () => {
       try {
-        console.log('Đang fetch');
         const token = localStorage.getItem("token");
         const response = await fetch(`${API_BASE_URL}/api/user/home`, {
           method: "GET",
@@ -43,15 +49,14 @@ export default function GeneralInformation(props) {
           }
         });
         const rawData = await response.json();
-        console.log('rawData = ', rawData);
-        setUser(rawData.resident);
+        setUser(rawData.resident || {});
       } catch (error) {
         console.error("Error fetching user data:", error);
       }
     };
 
     fetchUserData();
-  }, []);
+  }, [residentProp, managed]);
 
   const handleSubmit = async (formData) => {
     try {
@@ -96,7 +101,8 @@ export default function GeneralInformation(props) {
       
         // Kiểm tra nếu request không thành công
         if (!responsePost.ok) {
-          setError(responseData.error || "Có lỗi xảy ra!");
+          // ChangePassModal renders a list, so keep the error state an array.
+          setError([responseData.error || "Có lỗi xảy ra!"]);
           return;
         }
         onClose();
@@ -111,7 +117,7 @@ export default function GeneralInformation(props) {
       });
       } catch (error) {
         console.error("Lỗi khi gọi API:", error);
-        setError("Lỗi kết nối đến server!");
+        setError(["Lỗi kết nối đến server!"]);
       }
     } catch (error) {
       console.error("Error in handleSubmit:", error);
@@ -144,20 +150,22 @@ export default function GeneralInformation(props) {
           <Information boxShadow={cardShadow} title='Phone' value={user.phone} />
           <Information boxShadow={cardShadow} title='Age' value={user.age} />
           <Button
-                  variant="darkBrand"
-                  color="white"
-                  fontSize="sm"
-                  fontWeight="500"
-                  borderRadius="10px"
-                  px="15px"
-                  py="5px"
-                  onClick={() => {
-                    onOpen();
-                    setMode('create');
-                  }}
-                >
-                  Change password
-                </Button>
+            variant="darkBrand"
+            color="white"
+            fontSize="sm"
+            fontWeight="500"
+            borderRadius="10px"
+            px="15px"
+            py="5px"
+            whiteSpace="nowrap"
+            w="fit-content"
+            onClick={() => {
+              onOpen();
+              setMode('create');
+            }}
+          >
+            Change password
+          </Button>
       </SimpleGrid>
               <ChangePassModal
                 isOpen={isOpen}

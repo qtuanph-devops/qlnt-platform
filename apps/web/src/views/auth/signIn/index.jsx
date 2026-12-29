@@ -111,7 +111,7 @@ function SignIn() {
           } else if (tokenPayload.role === "ROLE_USER") {
             navigate("/user/profile");
           }
-        }, 2000);
+        }, 300);
       } catch (error) {
         console.error("Token decoding error:", error);
         localStorage.removeItem("token"); // Remove token if error
@@ -170,10 +170,10 @@ function SignIn() {
         console.log("Decoded Token:", tokenPayload);
         // 🔹 Hiển thị thông báo thành công
         toast({
-          title: "Login succesful!",
+          title: "Login successful!",
           description: "You will be redirected shortly...",
           status: "success",
-          duration: 2000, // 2 giây
+          duration: 1500,
           isClosable: true,
         });
         setTimeout(() => {
@@ -184,7 +184,7 @@ function SignIn() {
           } else {
             setError("Invalid role");
           }
-        }, 2000);
+        }, 300);
       } catch (decodeError) {
         setError("Token decoding error. Token may be invalid.");
         console.error("Decode Error:", decodeError);
@@ -219,7 +219,7 @@ function SignIn() {
             color={textColorSecondary}
             fontWeight='400'
             fontSize='md'>
-            Enter your username and password to sign in!
+            Enter your username or email and password to sign in!
           </Text>
         </Box>
         <Flex
@@ -232,58 +232,64 @@ function SignIn() {
           mx={{ base: "auto", lg: "unset" }}
           me='auto'
           mb={{ base: "20px", md: "auto" }}>
-          <FormControl>
-            <FormLabel
-              display='flex'
-              ms='4px'
-              fontSize='sm'
-              fontWeight='500'
-              color={textColor}
-              mb='8px'>
-              Username<Text color={brandStars}>*</Text>
-            </FormLabel>
-            <Input
-              isRequired={true}
-              variant='auth'
-              fontSize='sm'
-              ms={{ base: "0px", md: "0px" }}
-              type='email'
-              placeholder='mail@simmmple.com'
-              mb='24px'
-              fontWeight='500'
-              size='lg'
-              value={name} // Thêm dòng này để liên kết state với input
-              onChange={(e) => setName(e.target.value)}
-            />
-            <FormLabel
-              ms='4px'
-              fontSize='sm'
-              fontWeight='500'
-              color={textColor}
-              display='flex'>
-              Password<Text color={brandStars}>*</Text>
-            </FormLabel>
-            <InputGroup size='md'>
+          <form onSubmit={(e) => { e.preventDefault(); handleLogin(); }}>
+            <FormControl id='login-username'>
+              <FormLabel
+                htmlFor='login-username'
+                display='flex'
+                ms='4px'
+                fontSize='sm'
+                fontWeight='500'
+                color={textColor}
+                mb='8px'>
+                Username / Email<Text color={brandStars}>*</Text>
+              </FormLabel>
               <Input
                 isRequired={true}
-                fontSize='sm'
-                placeholder='Min. 8 characters'
-                mb='24px'
-                size='lg'
-                type={show ? "text" : "password"}
                 variant='auth'
-                value={password} // Thêm dòng này để liên kết state với input
-                onChange={(e) => setPassword(e.target.value)}
+                fontSize='sm'
+                ms={{ base: "0px", md: "0px" }}
+                type='text'
+                placeholder='Nhập username hoặc email'
+                mb='24px'
+                fontWeight='500'
+                size='lg'
+                value={name}
+                onChange={(e) => setName(e.target.value)}
               />
-              <InputRightElement display='flex' alignItems='center' mt='4px'>
-                <Icon
-                  color={textColorSecondary}
-                  _hover={{ cursor: "pointer" }}
-                  as={show ? RiEyeCloseLine : MdOutlineRemoveRedEye}
-                  onClick={handleClick}
+            </FormControl>
+            <FormControl id='login-password'>
+              <FormLabel
+                htmlFor='login-password'
+                ms='4px'
+                fontSize='sm'
+                fontWeight='500'
+                color={textColor}
+                display='flex'>
+                Password<Text color={brandStars}>*</Text>
+              </FormLabel>
+              <InputGroup size='md'>
+                <Input
+                  isRequired={true}
+                  fontSize='sm'
+                  placeholder='Min. 8 characters'
+                  mb='24px'
+                  size='lg'
+                  type={show ? "text" : "password"}
+                  variant='auth'
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
                 />
-              </InputRightElement>
-            </InputGroup>
+                <InputRightElement display='flex' alignItems='center' mt='4px'>
+                  <Icon
+                    color={textColorSecondary}
+                    _hover={{ cursor: "pointer" }}
+                    as={show ? RiEyeCloseLine : MdOutlineRemoveRedEye}
+                    onClick={handleClick}
+                  />
+                </InputRightElement>
+              </InputGroup>
+            </FormControl>
             <Flex justifyContent='space-between' align='center' mb='24px'>
               <FormControl display='flex' alignItems='center'>
                 <Checkbox
@@ -311,16 +317,16 @@ function SignIn() {
               </NavLink>
             </Flex>
             <Button
+              type='submit'
               fontSize='sm'
               variant='brand'
               fontWeight='500'
               w='100%'
               h='50'
-              mb='24px'
-              onClick={handleLogin}>
+              mb='24px'>
               Sign In
             </Button>
-          </FormControl>
+          </form>
           <Flex
             flexDirection='column'
             justifyContent='center'
