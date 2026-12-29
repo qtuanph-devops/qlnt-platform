@@ -64,6 +64,21 @@ func TestLogin(t *testing.T) {
 	if !foundDummy {
 		t.Fatalf("unknown login did not verify the dummy hash: %v", calls)
 	}
+
+	// Email login (case-insensitive) should fall back to GetAccountByEmail.
+	harness.repo.getByEmailFn = func(_ context.Context, email string) (*identity.Account, error) {
+		if email == "alice@example.com" {
+			return &account, nil
+		}
+		return nil, identity.ErrNotFound
+	}
+	emailToken, err := harness.service.Login(context.Background(), "ALICE@Example.COM", "OldPass1!")
+	if err != nil {
+		t.Fatalf("email login: %v", err)
+	}
+	if emailToken != "token:alice" {
+		t.Fatalf("email token = %q", emailToken)
+	}
 }
 
 func TestRegistrationSessionFlow(t *testing.T) {

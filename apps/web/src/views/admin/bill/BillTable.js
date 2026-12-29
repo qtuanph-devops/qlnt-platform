@@ -44,6 +44,7 @@ import {
   import BillFilterModal from './FilterModal'; // Assumed to exist, similar to ApartmentFilterModal
   import columnsBillIcon from './IconButton';
   import UserListModal from './UserListModal';
+  import { formatBillType, formatCurrency, formatDate, formatDateTime } from 'utils/formatters';
   
   const columnHelper = createColumnHelper();
   const API_BASE_URL = process.env.REACT_APP_API_BASE_URL;
@@ -177,6 +178,35 @@ import {
               );
             }
   
+            if (accessor === 'billType') {
+              return (
+                <Text color={textColor} fontSize="sm" fontWeight="700">
+                  {formatBillType(cellValue)}
+                </Text>
+              );
+            }
+            if (accessor === 'amount') {
+              return (
+                <Text color={textColor} fontSize="sm" fontWeight="700" whiteSpace="nowrap">
+                  {formatCurrency(cellValue)}
+                </Text>
+              );
+            }
+            if (accessor === 'dueDate') {
+              return (
+                <Text color={textColor} fontSize="sm" fontWeight="700" whiteSpace="nowrap">
+                  {formatDate(cellValue)}
+                </Text>
+              );
+            }
+            if (accessor === 'createdAt') {
+              return (
+                <Text color={textColor} fontSize="sm" fontWeight="700" whiteSpace="nowrap">
+                  {formatDateTime(cellValue)}
+                </Text>
+              );
+            }
+
             return (
               <Text color={textColor} fontSize="sm" fontWeight="700">
                 {cellValue}

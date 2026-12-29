@@ -1,7 +1,11 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Box,
   SimpleGrid,
+  Stat,
+  StatLabel,
+  StatNumber,
+  StatHelpText,
   Text,
   Table,
   Thead,
@@ -10,109 +14,209 @@ import {
   Th,
   Td,
   Button,
-  FormLabel,
-  useColorModeValue,
-  Image,
+  Flex,
   Icon,
+  Spinner,
+  useColorModeValue,
 } from '@chakra-ui/react';
-import { InfoIcon, CheckCircleIcon, CalendarIcon, StarIcon } from '@chakra-ui/icons';
-import Calendar from 'react-calendar';
-import 'react-calendar/dist/Calendar.css';
-// Adjust paths as needed
-import playImg from '../../../assets/img/play.jpg';
-import gymImg from '../../../assets/img/gym.jpg';
-import poolImg from '../../../assets/img/pool.jpg';
+import { useNavigate } from 'react-router-dom';
+import { MdHome, MdPeople, MdAttachMoney, MdWarning, MdInfoOutline } from 'react-icons/md';
+import Card from 'components/card/Card';
+import { formatBillType, formatCurrency } from 'utils/formatters';
 
-const events = [
-  { date: '25/05/2025', title: 'Họp cư dân định kỳ', description: 'Thảo luận về quy định chung và kế hoạch bảo trì.' },
-  { date: '01/06/2025', title: 'Ngày hội gia đình', description: 'Sự kiện ngoài trời với trò chơi và tiệc BBQ.' },
-  { date: '15/06/2025', title: 'Dọn dẹp cộng đồng', description: 'Hoạt động làm sạch khu vực chung cư.' },
-  { date: '20/06/2025', title: 'Ngày hội văn hóa', description: 'Trình diễn nghệ thuật và ẩm thực địa phương.' },
-  { date: '30/06/2025', title: 'Họp ban quản trị', description: 'Xem xét ngân sách và kế hoạch năm mới.' },
-];
+const API_BASE_URL = process.env.REACT_APP_API_BASE_URL;
 
-const HomePage = () => {
-  const textColor = useColorModeValue('gray.800', 'white');
-  const tableHeaderBg = useColorModeValue('blue.600', 'blue.800');
-  const tableHeaderColor = useColorModeValue('white', 'gray.200');
-  const hoverBg = useColorModeValue('gray.100', 'gray.700');
+const AdminHomePage = () => {
+  const navigate = useNavigate();
+  const textColor = useColorModeValue('secondaryGray.900', 'white');
+  const subtleColor = useColorModeValue('gray.500', 'gray.400');
+  const borderColor = useColorModeValue('gray.200', 'whiteAlpha.100');
+
+  const [overview, setOverview] = useState(null);
+  const [revenue, setRevenue] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    let active = true;
+    const loadReports = async () => {
+      setLoading(true);
+      setError('');
+      try {
+        const token = localStorage.getItem('token');
+        if (!token) {
+          throw new Error('Không tìm thấy phiên đăng nhập');
+        }
+        const headers = { Authorization: `Bearer ${token}` };
+        const [ovRes, revRes] = await Promise.all([
+          fetch(`${API_BASE_URL}/api/reports/overview`, { headers }),
+          fetch(`${API_BASE_URL}/api/reports/revenue`, { headers }),
+        ]);
+        if (!ovRes.ok || !revRes.ok) {
+          throw new Error('Không thể tải dữ liệu báo cáo tổng quan');
+        }
+        const [ovData, revData] = await Promise.all([ovRes.json(), revRes.json()]);
+        if (active) {
+          setOverview(ovData);
+          setRevenue(revData);
+        }
+      } catch (err) {
+        if (active) {
+          setError(err.message || 'Lỗi tải báo cáo');
+        }
+      } finally {
+        if (active) {
+          setLoading(false);
+        }
+      }
+    };
+    loadReports();
+    return () => {
+      active = false;
+    };
+  }, []);
 
   return (
-    <Box minH="100vh" bg="gray.100" py={8} px={4} mt={16}>
-      <SimpleGrid columns={{ base: 1, md: 2 }} templateColumns={{ base: '1fr', md: '3fr 1fr' }} spacing={6} maxW="1200px" mx="auto">
-        {/* Introduction Section with Images */}
-        <Box gridColumn={{ base: '1 / -1', md: '1 / -1' }} bg="white" borderRadius="2xl" shadow="lg" p={6}>
-          <FormLabel
-            display="flex"
-            ms="4px"
-            fontSize="sm"
-            fontWeight="500"
-            color={textColor}
-            mb="8px"
-            justifyContent="center"
-            alignItems="center"
-          >
-            <Icon as={InfoIcon} w={6} h={6} mr={2} color="blue.500" />
-            <Text fontSize="2xl" fontWeight="700">
-              Giới thiệu về BlueMoon
-            </Text>
-          </FormLabel>
-          <Text color="gray.600" lineHeight="relaxed" mb={4}>
-            Chung cư <strong>BlueMoon</strong> là một khu dân cư hiện đại tọa lạc tại trung tâm thành phố, được thiết kế để mang lại cuộc sống tiện nghi và đẳng cấp cho cư dân. Được thành lập vào năm 2015, BlueMoon đã trở thành biểu tượng của sự sang trọng và thân thiện với môi trường.
-            <br /><br />
-            <strong>Tính năng nổi bật:</strong>
-            <Box as="ul" pl={6} listStyleType="none">
-              <li>
-                <Box display="flex" alignItems="center">
-                  <Icon as={CheckCircleIcon} w={4} h={4} mr={2} color="green.500" />
-                  Hệ thống an ninh 24/7 với camera giám sát và đội ngũ bảo vệ chuyên nghiệp.
-                </Box>
-              </li>
-              <li>
-                <Box display="flex" alignItems="center">
-                  <Icon as={CheckCircleIcon} w={4} h={4} mr={2} color="green.500" />
-                  Khu vui chơi trẻ em, phòng gym, hồ bơi và công viên xanh ngay trong khuôn viên.
-                </Box>
-              </li>
-              <li>
-                <Box display="flex" alignItems="center">
-                  <Icon as={CheckCircleIcon} w={4} h={4} mr={2} color="green.500" />
-                  Hệ thống quản lý tòa nhà thông minh, hỗ trợ cư dân qua ứng dụng di động.
-                </Box>
-              </li>
-              <li>
-                <Box display="flex" alignItems="center">
-                  <Icon as={CheckCircleIcon} w={4} h={4} mr={2} color="green.500" />
-                  Gần các tiện ích công cộng như trường học, bệnh viện và trung tâm thương mại.
-                </Box>
-              </li>
-            </Box>
-            <br />
-            <strong>Lịch sử:</strong> BlueMoon được phát triển bởi tập đoàn bất động sản hàng đầu, với mục tiêu tạo ra một cộng đồng bền vững và gắn kết. Qua nhiều năm, chúng tôi đã tổ chức hàng loạt sự kiện cộng đồng để tăng cường sự kết nối giữa các cư dân.
-            <br /><br />
-            <strong>Địa chỉ:</strong> Số 1, đường Đại Cồ Việt, Hai Bà Trưng, Hà Nội, Việt Nam.
+    <Box pt={{ base: '130px', md: '80px', xl: '80px' }} pb={8}>
+      <Flex justify="space-between" align="center" wrap="wrap" gap={3} mb={6}>
+        <Box>
+          <Text fontSize="2xl" fontWeight="700" color={textColor}>
+            Tổng quan quản trị
           </Text>
-          <Box mt={4} textAlign="center">
-            <Button
-              variant="darkBrand"
-              color="white"
-              fontSize="sm"
-              fontWeight="500"
-              borderRadius="10px"
-              px="15px"
-              py="5px"
-            >
-              Tìm hiểu thêm
-            </Button>
-          </Box>
+          <Text fontSize="sm" color={subtleColor}>
+            Số liệu thời gian thực từ các dịch vụ Identity, Property và Billing
+          </Text>
         </Box>
+        <Flex gap={2} wrap="wrap">
+          <Button size="sm" colorScheme="brand" onClick={() => navigate('/admin/apartment')}>
+            Quản lý căn hộ
+          </Button>
+          <Button size="sm" colorScheme="blue" variant="outline" onClick={() => navigate('/admin/resident')}>
+            Quản lý cư dân
+          </Button>
+          <Button size="sm" colorScheme="green" variant="outline" onClick={() => navigate('/admin/bill')}>
+            Quản lý hóa đơn
+          </Button>
+        </Flex>
+      </Flex>
 
-        {/* Events Section */}
+      {loading ? (
+        <Flex justify="center" align="center" minH="220px">
+          <Spinner size="lg" color="brand.500" />
+        </Flex>
+      ) : error ? (
+        <Card mb={6}>
+          <Text color="red.500" fontWeight="600">{error}</Text>
+        </Card>
+      ) : (
+        <>
+          <SimpleGrid columns={{ base: 1, md: 2, xl: 4 }} spacing="20px" mb="20px">
+            <Card>
+              <Flex align="center" gap={3}>
+                <Icon as={MdHome} w={8} h={8} color="blue.500" />
+                <Stat>
+                  <StatLabel color={subtleColor}>Căn hộ</StatLabel>
+                  <StatNumber color={textColor}>{overview?.apartments?.total ?? 0}</StatNumber>
+                  <StatHelpText mb={0}>
+                    Đang ở: {overview?.apartments?.occupied ?? 0} · Trống: {overview?.apartments?.vacant ?? 0} ({overview?.apartments?.occupancyRate ?? 0}%)
+                  </StatHelpText>
+                </Stat>
+              </Flex>
+            </Card>
 
-        {/* Calendar Section */}
-      </SimpleGrid>
+            <Card>
+              <Flex align="center" gap={3}>
+                <Icon as={MdPeople} w={8} h={8} color="purple.500" />
+                <Stat>
+                  <StatLabel color={subtleColor}>Tài khoản & Cư dân</StatLabel>
+                  <StatNumber color={textColor}>{overview?.users?.total ?? 0}</StatNumber>
+                  <StatHelpText mb={0}>
+                    Cư dân: {overview?.users?.residents ?? 0} · Hoạt động: {overview?.users?.active ?? 0}
+                  </StatHelpText>
+                </Stat>
+              </Flex>
+            </Card>
+
+            <Card>
+              <Flex align="center" gap={3}>
+                <Icon as={MdAttachMoney} w={8} h={8} color="green.500" />
+                <Stat>
+                  <StatLabel color={subtleColor}>Đã thu</StatLabel>
+                  <StatNumber color="green.500" fontSize="xl">
+                    {formatCurrency(overview?.billing?.paidAmount ?? 0)}
+                  </StatNumber>
+                  <StatHelpText mb={0}>
+                    {overview?.billing?.paidBills ?? 0} / {overview?.billing?.totalBills ?? 0} hóa đơn
+                  </StatHelpText>
+                </Stat>
+              </Flex>
+            </Card>
+
+            <Card>
+              <Flex align="center" gap={3}>
+                <Icon as={MdWarning} w={8} h={8} color="orange.500" />
+                <Stat>
+                  <StatLabel color={subtleColor}>Chưa thanh toán</StatLabel>
+                  <StatNumber color="orange.500" fontSize="xl">
+                    {formatCurrency(overview?.billing?.unpaidAmount ?? 0)}
+                  </StatNumber>
+                  <StatHelpText mb={0}>
+                    Quá hạn: {overview?.billing?.overdueBills ?? 0} ({formatCurrency(overview?.billing?.overdueAmount ?? 0)})
+                  </StatHelpText>
+                </Stat>
+              </Flex>
+            </Card>
+          </SimpleGrid>
+
+          <Card mb="20px" overflowX="auto">
+            <Text fontSize="lg" fontWeight="700" color={textColor} mb={4}>
+              Phân tích doanh thu theo loại hóa đơn
+            </Text>
+            <Table variant="simple" size="sm">
+              <Thead>
+                <Tr>
+                  <Th borderColor={borderColor}>Loại hóa đơn</Th>
+                  <Th borderColor={borderColor} isNumeric>Tổng số</Th>
+                  <Th borderColor={borderColor} isNumeric>Đã thanh toán</Th>
+                  <Th borderColor={borderColor} isNumeric>Chưa thanh toán</Th>
+                  <Th borderColor={borderColor} isNumeric>Tổng tiền</Th>
+                </Tr>
+              </Thead>
+              <Tbody>
+                {(revenue?.byType || []).length === 0 ? (
+                  <Tr>
+                    <Td colSpan={5} textAlign="center" color={subtleColor}>
+                      Chưa có dữ liệu hóa đơn
+                    </Td>
+                  </Tr>
+                ) : (
+                  revenue.byType.map((item) => (
+                    <Tr key={item.billType}>
+                      <Td fontWeight="600" color={textColor}>{formatBillType(item.billType)}</Td>
+                      <Td isNumeric>{item.totalBills}</Td>
+                      <Td isNumeric color="green.500" fontWeight="600">{formatCurrency(item.paidAmount)}</Td>
+                      <Td isNumeric color="orange.500" fontWeight="600">{formatCurrency(item.unpaidAmount)}</Td>
+                      <Td isNumeric fontWeight="700" color={textColor}>{formatCurrency(item.totalAmount)}</Td>
+                    </Tr>
+                  ))
+                )}
+              </Tbody>
+            </Table>
+          </Card>
+        </>
+      )}
+
+      <Card>
+        <Flex align="center" gap={2} mb={2}>
+          <Icon as={MdInfoOutline} color="blue.500" w={5} h={5} />
+          <Text fontWeight="700" color={textColor}>Thông tin chung cư BlueMoon</Text>
+        </Flex>
+        <Text fontSize="sm" color={subtleColor}>
+          Địa chỉ: Số 1, đường Đại Cồ Việt, Hai Bà Trưng, Hà Nội, Việt Nam · Hệ thống quản lý nhà trọ trên kiến trúc microservices (Gateway, Identity, Property, Billing, Notification, BFF, Reporting).
+        </Text>
+      </Card>
     </Box>
   );
 };
 
-export default HomePage;
+export default AdminHomePage;

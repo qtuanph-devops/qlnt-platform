@@ -39,6 +39,7 @@ import {
   import Card from 'components/card/Card';
   import Menu from 'components/menu/TableMenu';
   import PaymentModal from './PaymentModal';
+  import { formatBillType, formatCurrency, formatDate, formatDateTime } from 'utils/formatters';
   
   const columnHelper = createColumnHelper();
   const API_BASE_URL = process.env.REACT_APP_API_BASE_URL;
@@ -56,6 +57,7 @@ import {
     const rowsPerPage = 5;
     const [mode, setMode] = React.useState('');
     const [selectedBillId, setSelectedBillId] = React.useState(null);
+    const [selectedBill, setSelectedBill] = React.useState(null);
     const [selectedContent, setSelectedContent] = React.useState('');
     const { isOpen, onOpen, onClose } = useDisclosure(); // For PaymentModal
     const contentDisclosure = useDisclosure(); // For content view modal
@@ -212,6 +214,24 @@ import {
                   {formatBillType(value)}
                 </Text>
               );
+            } else if (accessor === 'amount') {
+              return (
+                <Text color={textColor} fontSize="sm" fontWeight="700" whiteSpace="nowrap">
+                  {formatCurrency(value)}
+                </Text>
+              );
+            } else if (accessor === 'dueDate') {
+              return (
+                <Text color={textColor} fontSize="sm" fontWeight="700" whiteSpace="nowrap">
+                  {formatDate(value)}
+                </Text>
+              );
+            } else if (accessor === 'createdAt') {
+              return (
+                <Text color={textColor} fontSize="sm" fontWeight="700" whiteSpace="nowrap">
+                  {formatDateTime(value)}
+                </Text>
+              );
             } else if (accessor === 'content') {
               if (value.length > 300) {
                 return (
@@ -269,6 +289,7 @@ import {
               isDisabled={isDisabled}
               onClick={() => {
                 setSelectedBillId(row.id);
+                setSelectedBill(row);
                 setMode('pay');
                 onOpen();
               }}
@@ -411,11 +432,13 @@ import {
           </>
         )}
   
-            <PaymentModal
-            isOpen={isOpen}
-            onClose={onClose}
-            id={selectedBillId}
-            />
+        <PaymentModal
+          isOpen={isOpen}
+          onClose={onClose}
+          id={selectedBillId}
+          bill={selectedBill}
+          onSubmit={handleSubmit}
+        />
   
         <Modal isOpen={contentDisclosure.isOpen} onClose={contentDisclosure.onClose} size="2xl">
           <ModalOverlay />

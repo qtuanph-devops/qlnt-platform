@@ -4,8 +4,10 @@ import (
 	"context"
 	"fmt"
 	"net/mail"
+	"sort"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/qtuanph-devops/qlnt-platform/services/bff/internal/client/clienterr"
 	"github.com/qtuanph-devops/qlnt-platform/services/bff/internal/model"
@@ -183,7 +185,7 @@ func (s *Service) DeleteUser(ctx context.Context, actor string, userID int64) er
 	return nil
 }
 
-// BatchActivate activates every user independently and reports failures.
+// BatchActivate activates users concurrently (bounded) and reports failures.
 func (s *Service) BatchActivate(ctx context.Context, actor string, ids []int64) (*BatchActivateResult, error) {
 	actor, err := normalizeActor(actor)
 	if err != nil {
@@ -193,19 +195,36 @@ func (s *Service) BatchActivate(ctx context.Context, actor string, ids []int64) 
 		return nil, fmt.Errorf("%w: no users selected", ErrInvalidInput)
 	}
 	result := &BatchActivateResult{FailedIDs: []int64{}, FailedReasons: make(map[int64]string)}
+	sem := make(chan struct{}, 5)
+	var (
+		mu sync.Mutex
+		wg sync.WaitGroup
+	)
 	for _, id := range ids {
-		if err := s.ActivateUser(ctx, actor, id); err != nil {
-			result.FailedIDs = append(result.FailedIDs, id)
-			result.FailedReasons[id] = err.Error()
-			continue
-		}
-		result.ActivatedCount++
+		id := id
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			sem <- struct{}{}
+			defer func() { <-sem }()
+			err := s.ActivateUser(ctx, actor, id)
+			mu.Lock()
+			defer mu.Unlock()
+			if err != nil {
+				result.FailedIDs = append(result.FailedIDs, id)
+				result.FailedReasons[id] = err.Error()
+				return
+			}
+			result.ActivatedCount++
+		}()
 	}
+	wg.Wait()
+	sort.Slice(result.FailedIDs, func(i, j int) bool { return result.FailedIDs[i] < result.FailedIDs[j] })
 	result.Success = result.ActivatedCount > 0
 	return result, nil
 }
 
-// BatchDelete deletes every user independently and reports failures.
+// BatchDelete deletes users concurrently (bounded) and reports failures.
 func (s *Service) BatchDelete(ctx context.Context, actor string, ids []int64) (*BatchDeleteResult, error) {
 	actor, err := normalizeActor(actor)
 	if err != nil {
@@ -215,14 +234,31 @@ func (s *Service) BatchDelete(ctx context.Context, actor string, ids []int64) (*
 		return nil, fmt.Errorf("%w: no users selected", ErrInvalidInput)
 	}
 	result := &BatchDeleteResult{FailedIDs: []int64{}, FailedReasons: make(map[int64]string)}
+	sem := make(chan struct{}, 5)
+	var (
+		mu sync.Mutex
+		wg sync.WaitGroup
+	)
 	for _, id := range ids {
-		if err := s.DeleteUser(ctx, actor, id); err != nil {
-			result.FailedIDs = append(result.FailedIDs, id)
-			result.FailedReasons[id] = err.Error()
-			continue
-		}
-		result.DeletedCount++
+		id := id
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			sem <- struct{}{}
+			defer func() { <-sem }()
+			err := s.DeleteUser(ctx, actor, id)
+			mu.Lock()
+			defer mu.Unlock()
+			if err != nil {
+				result.FailedIDs = append(result.FailedIDs, id)
+				result.FailedReasons[id] = err.Error()
+				return
+			}
+			result.DeletedCount++
+		}()
 	}
+	wg.Wait()
+	sort.Slice(result.FailedIDs, func(i, j int) bool { return result.FailedIDs[i] < result.FailedIDs[j] })
 	result.Success = len(result.FailedIDs) == 0
 	return result, nil
 }

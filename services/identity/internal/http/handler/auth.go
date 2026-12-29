@@ -30,7 +30,7 @@ func NewAuthHandler(service AuthService, logger *slog.Logger, secureCookies bool
 	return &AuthHandler{service: service, logger: logger, secureCookies: secureCookies}
 }
 
-// Login handles POST /api/auth/login. It accepts either {name} or {username}
+// Login handles POST /api/auth/login. It accepts {name}, {username}, or {email}
 // and returns the raw JWT string like the core.
 func (h *AuthHandler) Login(c *gin.Context) {
 	var request loginRequest
@@ -39,19 +39,22 @@ func (h *AuthHandler) Login(c *gin.Context) {
 		return
 	}
 
-	username := ""
+	identifier := ""
 	if request.Name != nil {
-		username = strings.TrimSpace(*request.Name)
+		identifier = strings.TrimSpace(*request.Name)
 	}
-	if username == "" && request.Username != nil {
-		username = strings.TrimSpace(*request.Username)
+	if identifier == "" && request.Username != nil {
+		identifier = strings.TrimSpace(*request.Username)
 	}
-	if username == "" || request.Password == "" {
-		httpx.AbortWithError(c, http.StatusBadRequest, "name and password are required")
+	if identifier == "" && request.Email != nil {
+		identifier = strings.TrimSpace(*request.Email)
+	}
+	if identifier == "" || request.Password == "" {
+		httpx.AbortWithError(c, http.StatusBadRequest, "name, username, or email and password are required")
 		return
 	}
 
-	token, err := h.service.Login(c.Request.Context(), username, request.Password)
+	token, err := h.service.Login(c.Request.Context(), identifier, request.Password)
 	switch {
 	case errors.Is(err, identity.ErrInvalidCredentials):
 		httpx.AbortWithError(c, http.StatusUnauthorized, "invalid username or password")

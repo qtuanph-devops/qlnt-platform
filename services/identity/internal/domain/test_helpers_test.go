@@ -15,6 +15,7 @@ var testNow = time.Date(2026, 12, 5, 8, 0, 0, 0, time.UTC)
 type stubRepository struct {
 	getByIDFn         func(context.Context, int64) (*identity.Account, error)
 	getByNameFn       func(context.Context, string) (*identity.Account, error)
+	getByEmailFn      func(context.Context, string) (*identity.Account, error)
 	listFn            func(context.Context) ([]identity.Account, error)
 	createFn          func(context.Context, identity.NewAccount) (*identity.Account, error)
 	updateFn          func(context.Context, int64, identity.AccountUpdate) (*identity.Account, error)
@@ -39,6 +40,13 @@ func (s *stubRepository) GetAccountByID(ctx context.Context, id int64) (*identit
 func (s *stubRepository) GetAccountByUsername(ctx context.Context, name string) (*identity.Account, error) {
 	if s.getByNameFn != nil {
 		return s.getByNameFn(ctx, name)
+	}
+	return nil, identity.ErrNotFound
+}
+
+func (s *stubRepository) GetAccountByEmail(ctx context.Context, email string) (*identity.Account, error) {
+	if s.getByEmailFn != nil {
+		return s.getByEmailFn(ctx, email)
 	}
 	return nil, identity.ErrNotFound
 }

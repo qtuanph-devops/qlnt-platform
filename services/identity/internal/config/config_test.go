@@ -17,6 +17,15 @@ func setRequiredEnv(t *testing.T) {
 	t.Setenv("REGISTRATION_COOKIE_SECURE", "")
 }
 
+func TestLoadSucceedsWithoutAdminPassword(t *testing.T) {
+	setRequiredEnv(t)
+	t.Setenv("APP_ADMIN_PASSWORD", "")
+
+	if _, err := Load(); err != nil {
+		t.Fatalf("load without APP_ADMIN_PASSWORD failed: %v", err)
+	}
+}
+
 func TestLoadSMTPStartTLSDefaultsToTrue(t *testing.T) {
 	setRequiredEnv(t)
 	t.Setenv("SMTP_STARTTLS", "")

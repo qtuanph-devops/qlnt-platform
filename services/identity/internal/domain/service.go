@@ -99,18 +99,21 @@ func NewService(deps Dependencies) (*Service, error) {
 	}, nil
 }
 
-// Login verifies the credentials and returns a signed JWT.
-func (s *Service) Login(ctx context.Context, username, password string) (string, error) {
-	username = strings.TrimSpace(username)
-	if username == "" || password == "" {
+// Login verifies the credentials (by username or email) and returns a signed JWT.
+func (s *Service) Login(ctx context.Context, identifier, password string) (string, error) {
+	identifier = strings.TrimSpace(identifier)
+	if identifier == "" || password == "" {
 		return "", ErrInvalidCredentials
 	}
 
-	account, err := s.repository.GetAccountByUsername(ctx, username)
+	account, err := s.repository.GetAccountByUsername(ctx, identifier)
+	if errors.Is(err, ErrNotFound) && strings.Contains(identifier, "@") {
+		account, err = s.repository.GetAccountByEmail(ctx, NormalizeEmail(identifier))
+	}
 	if err != nil {
 		if errors.Is(err, ErrNotFound) {
 			// Do the same bcrypt work as the known-user path so timing does not
-			// reveal whether the username exists.
+			// reveal whether the username/email exists.
 			_ = s.hasher.Verify(s.dummyHash, password)
 			return "", ErrInvalidCredentials
 		}
