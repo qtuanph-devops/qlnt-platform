@@ -234,11 +234,12 @@ WHERE id = $1`,
 	return bill, nil
 }
 
-// Delete removes a bill if present. It is idempotent. A bill with payment
-// ledger rows is never deleted: doing so would destroy financial history.
+// Delete removes an unpaid bill if present. It is idempotent and rejects paid
+// bills or bills with payment ledger rows to preserve financial history.
 func (r *Repository) Delete(ctx context.Context, id int64) error {
 	err := r.withTx(ctx, func(tx pgx.Tx) error {
-		if _, err := lockBillStatusTx(ctx, tx, id); err != nil {
+		status, err := lockBillStatusTx(ctx, tx, id)
+		if err != nil {
 			if errors.Is(err, domain.ErrNotFound) {
 				return nil
 			}
@@ -250,6 +251,9 @@ func (r *Repository) Delete(ctx context.Context, id int64) error {
 		}
 		if hasPayments {
 			return domain.ErrHasPayments
+		}
+		if status == domain.StatusPaid {
+			return domain.ErrPaidBillCannotDelete
 		}
 
 		var deletedID int64

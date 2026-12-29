@@ -64,6 +64,9 @@ Nguồn: source Java core + REA runtime baseline
 | DELETE | `/api/admin/bills/{id}` | ROLE_ADMIN | 204 | missing vẫn 204 |
 | POST | `/api/admin/bills/{id}/confirm-payment` | ROLE_ADMIN | 200 full Bill | lỗi trả 400 text |
 
+Không xóa bill `PAID`, kể cả khi bill chưa có payment ledger row; bill có bất kỳ
+payment ledger row nào cũng bị từ chối xóa với 409.
+
 ### Create/edit validation
 
 Core dùng `BillDTO`:

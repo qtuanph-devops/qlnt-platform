@@ -14,6 +14,9 @@ var (
 	// ErrHasPayments means a bill still has payment ledger rows and cannot be
 	// deleted without losing financial history.
 	ErrHasPayments = errors.New("bill has payments")
+	// ErrPaidBillCannotDelete means a PAID bill cannot be deleted even when
+	// it has no payment ledger row.
+	ErrPaidBillCannotDelete = errors.New("paid bill cannot be deleted")
 	// ErrPaidBillImmutable means a PAID bill, or a bill with a successful
 	// payment, cannot be edited or reverted to UNPAID.
 	ErrPaidBillImmutable = errors.New("paid bill is immutable")

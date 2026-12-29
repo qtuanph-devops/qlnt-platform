@@ -381,6 +381,37 @@ func TestDeleteRejectsBillWithPayments(t *testing.T) {
 	}
 }
 
+func TestDeleteRejectsPaidBillWithoutPaymentLedger(t *testing.T) {
+	repo, pool := testRepository(t)
+	ctx := context.Background()
+	dueDate := platform.DateOnly(time.Now().UTC()).AddDate(0, 0, 10)
+	description := "paid legacy bill"
+
+	bill, err := repo.Create(ctx, domain.CreateBillInput{
+		ApartmentNumber: "A0001",
+		BillType:        domain.TypeOther,
+		Amount:          decimal.NewFromInt(5000),
+		DueDate:         &dueDate,
+		Description:     &description,
+	})
+	if err != nil {
+		t.Fatalf("create bill: %v", err)
+	}
+	if _, err := repo.MarkPaid(ctx, bill.ID); err != nil {
+		t.Fatalf("mark bill paid: %v", err)
+	}
+	if countRows(t, pool, "payments") != 0 {
+		t.Fatal("mark-paid unexpectedly created a payment ledger row")
+	}
+
+	if err := repo.Delete(ctx, bill.ID); !errors.Is(err, domain.ErrPaidBillCannotDelete) {
+		t.Fatalf("delete err = %v, want ErrPaidBillCannotDelete", err)
+	}
+	if countRows(t, pool, "bills") != 1 {
+		t.Fatalf("bills = %d, want 1", countRows(t, pool, "bills"))
+	}
+}
+
 func TestBillingRequestIdempotencyScopes(t *testing.T) {
 	repo, pool := testRepository(t)
 	ctx := context.Background()
