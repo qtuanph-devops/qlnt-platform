@@ -10,7 +10,7 @@ import ChangePassModal from "./ChangePassModal";
 const API_BASE_URL = process.env.REACT_APP_API_BASE_URL;
 // Assets
 export default function GeneralInformation(props) {
-  const { resident: residentProp, ...rest } = props;
+  const { resident: residentProp, managed = false, ...rest } = props;
   const toast = useToast(); // 🔹 Hook để hiển thị thông báo
   const [error, setError] = React.useState('');
   const [mode, setMode] = React.useState('');
@@ -30,6 +30,10 @@ export default function GeneralInformation(props) {
   const [user, setUser] = useState(residentProp || {});
 
   useEffect(() => {
+    if (managed) {
+      setUser(residentProp || {});
+      return;
+    }
     if (residentProp) {
       setUser(residentProp);
       return;
@@ -52,7 +56,7 @@ export default function GeneralInformation(props) {
     };
 
     fetchUserData();
-  }, [residentProp]);
+  }, [residentProp, managed]);
 
   const handleSubmit = async (formData) => {
     try {

@@ -1,4 +1,4 @@
-import { useEffect, useState, useCallback, useRef } from 'react';
+import { useEffect, useState, useCallback, useRef, useMemo } from 'react';
 import {
   Avatar,
   Button,
@@ -69,6 +69,21 @@ export default function HeaderLinks(props) {
     notificationsRef.current = notifications;
   }, [notifications]);
 
+  // Decode current user identity from JWT token once per token change.
+  const currentUser = useMemo(() => {
+    try {
+      const token = localStorage.getItem('token');
+      if (!token) return { name: 'Admin', isAdmin: false };
+      const decoded = jwtDecode(token);
+      const role = decoded?.role || decoded?.authorities?.[0]?.authority || '';
+      const name = decoded?.sub || decoded?.username || decoded?.name || 'Admin';
+      const isAdmin = role === 'ROLE_ADMIN' || role === 'ADMIN';
+      return { name, isAdmin };
+    } catch {
+      return { name: 'Admin', isAdmin: false };
+    }
+  }, []);
+
   // Fetch notifications
   const fetchNotifications = useCallback(async () => {
     try {
@@ -81,11 +96,14 @@ export default function HeaderLinks(props) {
           Authorization: `Bearer ${token}`,
         },
       });
+      if (!response.ok) return;
       const data = await response.json();
+      const unreadList = Array.isArray(data?.unreadNotifications) ? data.unreadNotifications : [];
+      const readList = Array.isArray(data?.readNotifications) ? data.readNotifications : [];
 
       // Check for new notifications
       const previous = notificationsRef.current;
-      const newUnread = data.unreadNotifications.filter(
+      const newUnread = unreadList.filter(
         (newNotif) => !previous.unreadNotifications.some(
           (oldNotif) => oldNotif.id === newNotif.id
         )
@@ -99,7 +117,11 @@ export default function HeaderLinks(props) {
         });
       }
 
-      setNotifications(data);
+      setNotifications({
+        unreadNotifications: unreadList,
+        readNotifications: readList,
+        unreadCount: typeof data?.unreadCount === 'number' ? data.unreadCount : unreadList.length,
+      });
     } catch (error) {
       console.error('Error fetching notifications:', error);
     }
@@ -607,7 +629,7 @@ export default function HeaderLinks(props) {
           <Avatar
             _hover={{ cursor: 'pointer' }}
             color="white"
-            name="Adela Parkson"
+            name={currentUser.name}
             bg="#11047A"
             size="sm"
             w="40px"
@@ -643,6 +665,7 @@ export default function HeaderLinks(props) {
               _focus={{ bg: 'none' }}
               borderRadius="8px"
               px="14px"
+              onClick={() => navigate(currentUser.isAdmin ? '/admin/profile' : '/user/profile-user')}
             >
               <Text fontSize="sm">Profile Settings</Text>
             </MenuItem>

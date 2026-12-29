@@ -43,11 +43,11 @@ export default function Overview() {
     <Box pt={{ base: "130px", md: "80px", xl: "80px" }}>
       <Grid
         templateColumns={{ base: "1fr", lg: "1fr 1fr" }}
-        templateRows={{ base: "repeat(2, auto)", lg: "1fr" }}
+        templateRows="auto"
         gap={{ base: "20px", xl: "20px" }}
       >
         <Banner
-          gridArea="1 / 1 / 2 / 2"
+          gridArea={{ base: "1 / 1 / 2 / 2", lg: "1 / 1 / 2 / 2" }}
           banner={banner}
           avatar={avatar}
           name={resident?.fullName || "Resident of BlueMoon Apartment"}
@@ -60,10 +60,12 @@ export default function Overview() {
           gridArea={{ base: "2 / 1 / 3 / 2", lg: "1 / 2 / 2 / 3" }}
           minH="365px"
           pe="20px"
+          managed={true}
           resident={resident}
         />
         <ApartmentList
-          gridArea={{ base: "3 / 1 / 4 / 2", lg: "1 / 2 / 2 / 3" }}
+          gridArea={{ base: "3 / 1 / 4 / 2", lg: "2 / 1 / 3 / 3" }}
+          managed={true}
           apartmentNumbers={resident?.apartmentNumbers}
         />
       </Grid>

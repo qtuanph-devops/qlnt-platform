@@ -84,12 +84,10 @@ export default function ApartmentFilterModal({ isOpen, onClose, onFilterSuccess 
         });
       }
       setFilterSuccess(true);
-      setTimeout(() => {
-        setIsFiltering(false);
-        setFilterSuccess(false);
-        onFilterSuccess(newData);
-        onClose();
-      }, 1000);
+      setIsFiltering(false);
+      setFilterSuccess(false);
+      onFilterSuccess(newData);
+      onClose();
     } catch (error) {
       console.error('Error fetching apartments:', error);
       const errorMessage = error.message || 'An error occurred while applying filters.';
