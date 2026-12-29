@@ -29,6 +29,7 @@ type Config struct {
 	BillingInternalToken  string
 
 	RequestTimeoutSeconds int
+	RedisURL              string
 }
 
 // Load reads configuration from the environment and validates required values.
@@ -43,6 +44,7 @@ func Load() (*Config, error) {
 		PropertyInternalToken: strings.TrimSpace(os.Getenv("PROPERTY_INTERNAL_TOKEN")),
 		BillingBaseURL:        trimURL(os.Getenv("BILLING_BASE_URL")),
 		BillingInternalToken:  strings.TrimSpace(os.Getenv("BILLING_INTERNAL_TOKEN")),
+		RedisURL:              strings.TrimSpace(os.Getenv("REDIS_URL")),
 	}
 
 	timeout, err := strconv.Atoi(envOrDefault("BFF_REQUEST_TIMEOUT_SECONDS", "10"))

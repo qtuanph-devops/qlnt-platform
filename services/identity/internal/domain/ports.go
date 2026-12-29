@@ -59,6 +59,15 @@ type OTPStore interface {
 	Consume(ctx context.Context, email, expectedHash string) (bool, error)
 }
 
+// CacheStore provides optional fail-open read-through caching with epoch invalidation.
+type CacheStore interface {
+	Epoch(ctx context.Context) string
+	BumpEpoch(ctx context.Context)
+	Get(ctx context.Context, key string, dst any) bool
+	Set(ctx context.Context, key string, val any, ttl time.Duration)
+	Del(ctx context.Context, keys ...string)
+}
+
 // Repository is the persistence port for accounts and residents. Writes that
 // span users, residents and apartment numbers are transactional.
 type Repository interface {

@@ -55,6 +55,20 @@ func run() error {
 	}
 	defer platform.CloseDBPool(pool)
 
+	redisClient, err := platform.NewRedisClient(ctx, cfg.RedisURL, logger)
+	if err != nil {
+		return err
+	}
+	redisCache := platform.NewRedisCache(redisClient, "notification", logger)
+	if redisClient != nil {
+		defer func() {
+			_ = redisClient.Close()
+		}()
+		logger.Info("notification redis cache and outbox lock enabled")
+	} else {
+		logger.Info("REDIS_URL not set; notification redis features disabled")
+	}
+
 	if cfg.InternalToken == "" {
 		logger.Warn("NOTIFICATION_INTERNAL_TOKEN is not set; internal API requests will be rejected")
 	}
@@ -71,12 +85,19 @@ func run() error {
 
 	store := postgres.New(pool)
 	service := domain.NewService(store, identity)
+	if redisCache != nil {
+		service.SetCache(redisCache)
+	}
 	processor := consumer.NewProcessor(property, service)
-	worker := consumer.New(billing, processor, consumer.Options{
+	workerOpts := consumer.Options{
 		PollInterval: cfg.OutboxPollInterval,
 		DeadLetters:  store,
 		Logger:       logger,
-	})
+	}
+	if redisCache != nil {
+		workerOpts.Locker = redisCache
+	}
+	worker := consumer.New(billing, processor, workerOpts)
 
 	router := httpapi.NewRouter(httpapi.Dependencies{
 		Config:   cfg,

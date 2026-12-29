@@ -22,6 +22,7 @@ type Config struct {
 	CORSAllowedOrigins []string
 	InternalToken      string
 	IdentityBaseURL    string
+	RedisURL           string
 }
 
 // Load reads configuration from the environment and validates required values.
@@ -33,6 +34,7 @@ func Load() (*Config, error) {
 		CORSAllowedOrigins: splitCSV(envOrDefault("APP_CORS_ALLOWED_ORIGINS", defaultCORSAllowedOrigin)),
 		InternalToken:      strings.TrimSpace(os.Getenv("PROPERTY_INTERNAL_TOKEN")),
 		IdentityBaseURL:    strings.TrimRight(strings.TrimSpace(os.Getenv("IDENTITY_BASE_URL")), "/"),
+		RedisURL:           strings.TrimSpace(os.Getenv("REDIS_URL")),
 	}
 
 	var missing []string

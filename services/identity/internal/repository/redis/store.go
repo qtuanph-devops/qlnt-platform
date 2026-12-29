@@ -20,13 +20,14 @@ const (
 	pingTimeout   = 5 * time.Second
 )
 
-// Stores bundles the two Redis-backed ports built over one client.
+// Stores bundles the Redis-backed ports built over one client.
 type Stores struct {
 	Registrations *RegistrationStore
 	OTPs          *OTPStore
+	Cache         *Cache
 }
 
-// New builds both stores. A non-empty prefix isolates environments and tests.
+// New builds the stores. A non-empty prefix isolates environments and tests.
 func New(client *redis.Client, prefix string) (*Stores, error) {
 	if client == nil {
 		return nil, errors.New("redis client is required")
@@ -39,6 +40,7 @@ func New(client *redis.Client, prefix string) (*Stores, error) {
 	return &Stores{
 		Registrations: &RegistrationStore{client: client, keys: keys},
 		OTPs:          &OTPStore{client: client, keys: keys},
+		Cache:         &Cache{client: client, keys: keys},
 	}, nil
 }
 
@@ -48,6 +50,12 @@ func NewClient(ctx context.Context, rawURL string) (*redis.Client, error) {
 	if err != nil {
 		return nil, fmt.Errorf("parse REDIS_URL: %w", err)
 	}
+	options.DialTimeout = 2 * time.Second
+	options.ReadTimeout = 500 * time.Millisecond
+	options.WriteTimeout = 500 * time.Millisecond
+	options.PoolSize = 20
+	options.MinIdleConns = 2
+	options.MaxRetries = 1
 	client := redis.NewClient(options)
 
 	pingCtx, cancel := context.WithTimeout(ctx, pingTimeout)

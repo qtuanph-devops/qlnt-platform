@@ -18,16 +18,27 @@ type ReminderService interface {
 	RemindDueSoonBills(ctx context.Context) (int, error)
 }
 
+// Locker guards the daily reminder job across multiple replicas.
+type Locker interface {
+	TryLock(ctx context.Context, key string, ttl time.Duration) bool
+}
+
 // Runner waits until the configured UTC hour each day and then asks Billing to
 // emit due-soon reminders. A last-run date guard prevents duplicate runs in the
 // same process day, while reminder_sent_on makes the database write idempotent.
 type Runner struct {
 	service     ReminderService
+	locker      Locker
 	hour        int
 	retryWait   time.Duration
 	logger      *slog.Logger
 	now         func() time.Time
 	lastRunDate string
+}
+
+// SetLocker configures an optional distributed lock for multi-replica runs.
+func (r *Runner) SetLocker(locker Locker) {
+	r.locker = locker
 }
 
 // New creates a reminder runner. hour is the UTC hour (0-23).
@@ -107,6 +118,11 @@ func (r *Runner) runIfDue(ctx context.Context, now time.Time) {
 	now = now.UTC()
 	day := now.Format(dateLayout)
 	if r.lastRunDate == day {
+		return
+	}
+	if r.locker != nil && !r.locker.TryLock(ctx, "lock:due-soon-reminder:"+day, 12*time.Hour) {
+		r.lastRunDate = day
+		r.logger.Info("bill due-soon reminder skipped; lock held by another replica", "date", day)
 		return
 	}
 

@@ -42,11 +42,31 @@ func run() error {
 		return err
 	}
 
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+
+	redisClient, err := platform.NewRedisClient(ctx, cfg.RedisURL, logger)
+	if err != nil {
+		return err
+	}
+	redisCache := platform.NewRedisCache(redisClient, "reporting", logger)
+	if redisClient != nil {
+		defer func() {
+			_ = redisClient.Close()
+		}()
+		logger.Info("reporting redis epoch cache enabled")
+	} else {
+		logger.Info("REDIS_URL not set; reporting redis cache disabled")
+	}
+
 	timeout := time.Duration(cfg.RequestTimeoutSeconds) * time.Second
 	identityClient := client.NewIdentityClient(cfg.IdentityBaseURL, cfg.IdentityInternalToken, timeout)
 	propertyClient := client.NewPropertyClient(cfg.PropertyBaseURL, cfg.PropertyInternalToken, timeout)
 	billingClient := client.NewBillingClient(cfg.BillingBaseURL, cfg.BillingInternalToken, timeout)
 	svc := service.New(identityClient, propertyClient, billingClient)
+	if redisCache != nil {
+		svc.SetCache(redisCache)
+	}
 
 	if os.Getenv("GIN_MODE") == "" {
 		gin.SetMode(gin.ReleaseMode)
@@ -67,9 +87,6 @@ func run() error {
 		WriteTimeout:      30 * time.Second,
 		IdleTimeout:       60 * time.Second,
 	}
-
-	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
-	defer stop()
 
 	serverErr := make(chan error, 1)
 	go func() {

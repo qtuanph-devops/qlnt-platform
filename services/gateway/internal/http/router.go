@@ -14,9 +14,10 @@ import (
 
 // Dependencies are the runtime dependencies required by the HTTP layer.
 type Dependencies struct {
-	Config   *config.Config
-	Logger   *slog.Logger
-	Upstream http.Handler
+	Config      *config.Config
+	Logger      *slog.Logger
+	Upstream    http.Handler
+	RateLimiter middleware.RateLimiter
 }
 
 // NewRouter builds the Gin engine with platform middleware and the proxy fallback.
@@ -32,6 +33,13 @@ func NewRouter(deps Dependencies) *gin.Engine {
 	router.Use(middleware.RequestLogger(logger))
 	router.Use(middleware.Recovery(logger))
 	router.Use(middleware.CORS(deps.Config.CORSAllowedOrigins))
+	if deps.RateLimiter != nil {
+		router.Use(middleware.RateLimit(deps.RateLimiter, middleware.RateLimitConfig{
+			APILimit:  deps.Config.RateLimitAPI,
+			AuthLimit: deps.Config.RateLimitAuth,
+			Window:    deps.Config.RateLimitWindow,
+		}, logger))
+	}
 
 	// The gateway owns these endpoints. Upstream health and readiness paths are
 	// deliberately never proxied.

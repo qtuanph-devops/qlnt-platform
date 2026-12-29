@@ -13,6 +13,9 @@ const (
 	defaultPort              = "9090"
 	defaultCORSAllowedOrigin = "http://localhost:3000"
 	defaultGatewayTimeout    = 30 * time.Second
+	defaultRateLimitAPI      = 300
+	defaultRateLimitAuth     = 60
+	defaultRateLimitWindow   = 60 * time.Second
 )
 
 // Config holds the gateway runtime configuration.
@@ -26,6 +29,10 @@ type Config struct {
 	BFFURL             *url.URL
 	ReportingURL       *url.URL
 	GatewayTimeout     time.Duration
+	RedisURL           string
+	RateLimitAPI       int
+	RateLimitAuth      int
+	RateLimitWindow    time.Duration
 }
 
 // Load reads and validates the gateway environment.
@@ -33,6 +40,7 @@ func Load() (*Config, error) {
 	cfg := &Config{
 		Port:               envString("PORT", defaultPort),
 		CORSAllowedOrigins: envCSV("APP_CORS_ALLOWED_ORIGINS", defaultCORSAllowedOrigin),
+		RedisURL:           strings.TrimSpace(envString("REDIS_URL", "")),
 	}
 
 	timeout, err := envDuration("GATEWAY_TIMEOUT", defaultGatewayTimeout)
@@ -43,6 +51,27 @@ func Load() (*Config, error) {
 		return nil, fmt.Errorf("GATEWAY_TIMEOUT must be positive, got %s", timeout)
 	}
 	cfg.GatewayTimeout = timeout
+
+	rateWindow, err := envDuration("GATEWAY_RATE_LIMIT_WINDOW", defaultRateLimitWindow)
+	if err != nil {
+		return nil, fmt.Errorf("GATEWAY_RATE_LIMIT_WINDOW must be a duration: %w", err)
+	}
+	if rateWindow <= 0 {
+		return nil, fmt.Errorf("GATEWAY_RATE_LIMIT_WINDOW must be positive, got %s", rateWindow)
+	}
+	cfg.RateLimitWindow = rateWindow
+
+	rateAPI, err := strconv.Atoi(envString("GATEWAY_RATE_LIMIT_API", strconv.Itoa(defaultRateLimitAPI)))
+	if err != nil || rateAPI < 1 {
+		return nil, fmt.Errorf("GATEWAY_RATE_LIMIT_API must be a positive integer")
+	}
+	cfg.RateLimitAPI = rateAPI
+
+	rateAuth, err := strconv.Atoi(envString("GATEWAY_RATE_LIMIT_AUTH", strconv.Itoa(defaultRateLimitAuth)))
+	if err != nil || rateAuth < 1 {
+		return nil, fmt.Errorf("GATEWAY_RATE_LIMIT_AUTH must be a positive integer")
+	}
+	cfg.RateLimitAuth = rateAuth
 
 	if err := validatePort(cfg.Port); err != nil {
 		return nil, err

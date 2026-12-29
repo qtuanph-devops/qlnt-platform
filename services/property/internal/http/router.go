@@ -25,6 +25,7 @@ type Dependencies struct {
 	Logger    *slog.Logger
 	JWTKey    []byte
 	Validator *validator.Validate
+	Cache     *platform.RedisCache
 }
 
 // NewRouter builds the Gin engine with platform middleware and route groups.
@@ -62,11 +63,17 @@ func NewRouter(deps Dependencies) *gin.Engine {
 	// enforces ROLE_ADMIN inside the route group.
 	apartmentRepo := apartmentrepo.NewPostgresRepository(deps.DB, logger)
 	apartmentService := apartmentdomain.NewService(apartmentRepo)
+	if deps.Cache != nil {
+		apartmentService.SetCache(deps.Cache)
+	}
 	apartmentHandler := handler.NewApartmentHandler(apartmentService, logger)
 	adminHandler := handler.NewAdminApartmentHandler(apartmentService, logger)
 
 	occupancyRepo := occupancyrepo.NewPostgresRepository(deps.DB, logger)
 	occupancyService := occupancydomain.NewService(occupancyRepo)
+	if deps.Cache != nil {
+		occupancyService.SetCache(deps.Cache)
+	}
 	internalApartmentHandler := handler.NewInternalApartmentHandler(occupancyService, logger)
 	internalResidentHandler := handler.NewInternalResidentHandler(occupancyService, logger)
 

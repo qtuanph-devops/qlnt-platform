@@ -43,7 +43,12 @@ func (s *Service) CreateBatch(ctx context.Context, input BatchBillInput) ([]Bill
 	if err != nil {
 		return nil, err
 	}
-	return repository.CreateBatch(ctx, plans)
+	bills, err := repository.CreateBatch(ctx, plans)
+	if err != nil {
+		return nil, err
+	}
+	s.bumpCache(ctx)
+	return bills, nil
 }
 
 func (s *Service) batchBillPlans(ctx context.Context, input BatchBillInput, feeUnit FeeUnit) ([]CreateBillInput, error) {
@@ -153,7 +158,12 @@ func (s *Service) UpdateStatuses(ctx context.Context, input BatchStatusUpdateInp
 	if confirmedBy == "" {
 		confirmedBy = "batch-status"
 	}
-	return repository.UpdateStatusBatch(ctx, input.IDs, input.Status, confirmedBy)
+	updated, err := repository.UpdateStatusBatch(ctx, input.IDs, input.Status, confirmedBy)
+	if err != nil {
+		return 0, err
+	}
+	s.bumpCache(ctx)
+	return updated, nil
 }
 
 // UtilityOverview returns the apartments, rates and default due date used by
@@ -217,6 +227,7 @@ func (s *Service) GenerateUtilityBills(ctx context.Context, input UtilityGenerat
 	if err != nil {
 		return UtilityGenerationResult{}, err
 	}
+	s.bumpCache(ctx)
 	return UtilityGenerationResult{Bills: bills}, nil
 }
 

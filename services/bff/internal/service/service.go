@@ -1,14 +1,38 @@
 package service
 
 import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"time"
+
 	"github.com/qtuanph-devops/qlnt-platform/services/bff/internal/model"
 )
+
+const (
+	aptDetailCacheTTL = 45 * time.Second
+	residentFilterTTL = 30 * time.Second
+	epochKeyIdentity  = "identity:ver"
+	epochKeyProperty  = "property:ver"
+	epochKeyBilling   = "billing:ver"
+	epochKeyBFF       = "bff:ver"
+)
+
+// Cache provides optional fail-open cross-service epoch-versioned caching.
+type Cache interface {
+	Epochs(ctx context.Context, keys ...string) string
+	BumpEpoch(ctx context.Context, fullKey string)
+	Get(ctx context.Context, key string, dst any) bool
+	Set(ctx context.Context, key string, val any, ttl time.Duration)
+}
 
 // Service is the BFF orchestration layer.
 type Service struct {
 	identity IdentityAPI
 	property PropertyAPI
 	billing  BillingAPI
+	cache    Cache
 }
 
 // New creates the orchestration service.
@@ -18,6 +42,31 @@ func New(identity IdentityAPI, property PropertyAPI, billing BillingAPI) *Servic
 		property: property,
 		billing:  billing,
 	}
+}
+
+// SetCache configures optional fail-open Redis caching.
+func (s *Service) SetCache(cache Cache) {
+	s.cache = cache
+}
+
+func (s *Service) cacheKey(ctx context.Context, suffix string) string {
+	epochs := s.cache.Epochs(ctx, epochKeyIdentity, epochKeyProperty, epochKeyBilling, epochKeyBFF)
+	return "v" + epochs + ":" + suffix
+}
+
+func (s *Service) bumpCache(ctx context.Context) {
+	if s.cache != nil {
+		s.cache.BumpEpoch(ctx, epochKeyBFF)
+	}
+}
+
+func hashQuery(v any) string {
+	raw, err := json.Marshal(v)
+	if err != nil {
+		return "raw"
+	}
+	sum := sha256.Sum256(raw)
+	return hex.EncodeToString(sum[:8])
 }
 
 // ApartmentDetail is the aggregated view of one apartment.

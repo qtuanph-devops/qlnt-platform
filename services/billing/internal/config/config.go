@@ -29,6 +29,7 @@ type Config struct {
 	QRBaseURL             string
 	ReminderEnabled       bool
 	ReminderHour          int
+	RedisURL              string
 }
 
 // Load reads configuration from the environment and validates required values.
@@ -56,6 +57,7 @@ func Load() (*Config, error) {
 		QRBaseURL:             envOrDefault("BILLING_QR_BASE_URL", defaultQRBaseURL),
 		ReminderEnabled:       reminderEnabled,
 		ReminderHour:          reminderHour,
+		RedisURL:              strings.TrimSpace(os.Getenv("REDIS_URL")),
 	}
 
 	var missing []string

@@ -2,7 +2,12 @@ package billing
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
+	"sort"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -10,13 +15,28 @@ import (
 	"github.com/shopspring/decimal"
 )
 
-const maxRequestIDLength = 128
+const (
+	maxRequestIDLength = 128
+	billListCacheTTL   = 45 * time.Second
+	billFilterCacheTTL = 30 * time.Second
+	feeUnitCacheTTL    = 2 * time.Minute
+)
+
+// Cache provides optional fail-open epoch-versioned caching.
+type Cache interface {
+	Epoch(ctx context.Context) string
+	BumpEpoch(ctx context.Context)
+	Get(ctx context.Context, key string, dst any) bool
+	Set(ctx context.Context, key string, val any, ttl time.Duration)
+	Del(ctx context.Context, keys ...string)
+}
 
 // Service applies billing rules on top of a Repository and the property
 // internal client.
 type Service struct {
 	repository Repository
 	property   PropertyClient
+	cache      Cache
 	qrBaseURL  string
 	now        func() time.Time
 }
@@ -29,6 +49,30 @@ func NewService(repository Repository, property PropertyClient, qrBaseURL string
 		qrBaseURL:  qrBaseURL,
 		now:        func() time.Time { return time.Now().UTC() },
 	}
+}
+
+// SetCache configures optional fail-open Redis caching.
+func (s *Service) SetCache(cache Cache) {
+	s.cache = cache
+}
+
+func (s *Service) cacheKey(ctx context.Context, suffix string) string {
+	return "v" + s.cache.Epoch(ctx) + ":" + suffix
+}
+
+func (s *Service) bumpCache(ctx context.Context) {
+	if s.cache != nil {
+		s.cache.BumpEpoch(ctx)
+	}
+}
+
+func hashFilter(v any) string {
+	raw, err := json.Marshal(v)
+	if err != nil {
+		return "raw"
+	}
+	sum := sha256.Sum256(raw)
+	return hex.EncodeToString(sum[:8])
 }
 
 func (s *Service) repositoryOrError() (Repository, error) {
@@ -44,6 +88,19 @@ func (s *Service) List(ctx context.Context) ([]Bill, error) {
 	if err != nil {
 		return nil, err
 	}
+	if s.cache != nil {
+		key := s.cacheKey(ctx, "bills:all")
+		var cached []Bill
+		if s.cache.Get(ctx, key, &cached) {
+			return cached, nil
+		}
+		items, err := repository.ListAll(ctx)
+		if err != nil {
+			return nil, err
+		}
+		s.cache.Set(ctx, key, items, billListCacheTTL)
+		return items, nil
+	}
 	return repository.ListAll(ctx)
 }
 
@@ -58,6 +115,23 @@ func (s *Service) Filter(ctx context.Context, filter Filter) ([]Bill, error) {
 		return make([]Bill, 0), nil
 	}
 
+	if s.cache != nil {
+		key := s.cacheKey(ctx, "bills:filter:"+hashFilter(filter))
+		var cached []Bill
+		if s.cache.Get(ctx, key, &cached) {
+			return cached, nil
+		}
+		items, err := s.executeFilter(ctx, repository, filter)
+		if err != nil {
+			return nil, err
+		}
+		s.cache.Set(ctx, key, items, billFilterCacheTTL)
+		return items, nil
+	}
+	return s.executeFilter(ctx, repository, filter)
+}
+
+func (s *Service) executeFilter(ctx context.Context, repository Repository, filter Filter) ([]Bill, error) {
 	resolved := ResolvedFilter{Filter: filter}
 	if len(filter.Floors) > 0 {
 		if s.property == nil {
@@ -97,6 +171,19 @@ func (s *Service) Get(ctx context.Context, id int64) (*Bill, error) {
 	if id <= 0 {
 		return nil, ErrNotFound
 	}
+	if s.cache != nil {
+		key := s.cacheKey(ctx, "bill:id:"+strconv.FormatInt(id, 10))
+		var cached Bill
+		if s.cache.Get(ctx, key, &cached) {
+			return &cached, nil
+		}
+		item, err := repository.GetByID(ctx, id)
+		if err != nil {
+			return nil, err
+		}
+		s.cache.Set(ctx, key, item, billListCacheTTL)
+		return item, nil
+	}
 	return repository.GetByID(ctx, id)
 }
 
@@ -106,7 +193,14 @@ func (s *Service) Delete(ctx context.Context, id int64) error {
 	if err != nil {
 		return err
 	}
-	return repository.Delete(ctx, id)
+	if err := repository.Delete(ctx, id); err != nil {
+		return err
+	}
+	if s.cache != nil {
+		s.cache.Del(ctx, s.cacheKey(ctx, "bill:id:"+strconv.FormatInt(id, 10)))
+	}
+	s.bumpCache(ctx)
+	return nil
 }
 
 // MarkPaid sets a bill to PAID. It is a compatibility endpoint; it does not
@@ -119,7 +213,12 @@ func (s *Service) MarkPaid(ctx context.Context, id int64) (*Bill, error) {
 	if id <= 0 {
 		return nil, ErrNotFound
 	}
-	return repository.MarkPaid(ctx, id)
+	bill, err := repository.MarkPaid(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	s.bumpCache(ctx)
+	return bill, nil
 }
 
 // Create validates and inserts an admin bill.
@@ -131,7 +230,12 @@ func (s *Service) Create(ctx context.Context, input CreateBillInput) (*Bill, err
 	if err != nil {
 		return nil, err
 	}
-	return repository.Create(ctx, input)
+	bill, err := repository.Create(ctx, input)
+	if err != nil {
+		return nil, err
+	}
+	s.bumpCache(ctx)
+	return bill, nil
 }
 
 // Update validates and edits an admin bill. Status is not changed.
@@ -146,7 +250,12 @@ func (s *Service) Update(ctx context.Context, id int64, input UpdateBillInput) (
 	if id <= 0 {
 		return nil, ErrNotFound
 	}
-	return repository.Update(ctx, id, input)
+	bill, err := repository.Update(ctx, id, input)
+	if err != nil {
+		return nil, err
+	}
+	s.bumpCache(ctx)
+	return bill, nil
 }
 
 func (s *Service) validateBillInput(
@@ -202,11 +311,16 @@ func (s *Service) ConfirmPayment(ctx context.Context, id int64, confirmedBy, req
 	if err != nil {
 		return nil, err
 	}
-	return repository.ConfirmPayment(ctx, ManualPaymentInput{
+	bill, err := repository.ConfirmPayment(ctx, ManualPaymentInput{
 		BillID:      id,
 		RequestID:   requestID,
 		ConfirmedBy: confirmedBy,
 	})
+	if err != nil {
+		return nil, err
+	}
+	s.bumpCache(ctx)
+	return bill, nil
 }
 
 func validateRequestID(field, value string, required bool) (string, error) {
@@ -244,13 +358,18 @@ func (s *Service) FirstOccupancy(ctx context.Context, apartmentNumber, requestID
 	if err != nil {
 		return FirstOccupancyResult{}, err
 	}
-	return repository.FirstOccupancy(ctx, FirstOccupancyInput{
+	result, err := repository.FirstOccupancy(ctx, FirstOccupancyInput{
 		RequestID:  requestID,
 		Apartment:  *apartment,
 		FeeUnit:    *feeUnit,
 		OccurredAt: s.now(),
 		QRBaseURL:  s.qrBaseURL,
 	})
+	if err != nil {
+		return FirstOccupancyResult{}, err
+	}
+	s.bumpCache(ctx)
+	return result, nil
 }
 
 // ListByApartment returns bills of one apartment.
@@ -258,6 +377,24 @@ func (s *Service) ListByApartment(ctx context.Context, apartmentNumber string, s
 	repository, err := s.repositoryOrError()
 	if err != nil {
 		return nil, err
+	}
+	if s.cache != nil {
+		norm := make([]string, 0, len(statuses))
+		for _, st := range statuses {
+			norm = append(norm, strings.ToUpper(strings.TrimSpace(st)))
+		}
+		sort.Strings(norm)
+		key := s.cacheKey(ctx, "bills:apt:"+strings.TrimSpace(apartmentNumber)+":"+strings.Join(norm, ","))
+		var cached []Bill
+		if s.cache.Get(ctx, key, &cached) {
+			return cached, nil
+		}
+		items, err := repository.ListByApartment(ctx, apartmentNumber, statuses)
+		if err != nil {
+			return nil, err
+		}
+		s.cache.Set(ctx, key, items, billListCacheTTL)
+		return items, nil
 	}
 	return repository.ListByApartment(ctx, apartmentNumber, statuses)
 }
@@ -276,6 +413,19 @@ func (s *Service) FeeUnit(ctx context.Context) (*FeeUnit, error) {
 	repository, err := s.repositoryOrError()
 	if err != nil {
 		return nil, err
+	}
+	if s.cache != nil {
+		key := s.cacheKey(ctx, "fee-unit")
+		var cached FeeUnit
+		if s.cache.Get(ctx, key, &cached) {
+			return &cached, nil
+		}
+		unit, err := repository.GetFeeUnit(ctx)
+		if err != nil {
+			return nil, err
+		}
+		s.cache.Set(ctx, key, unit, feeUnitCacheTTL)
+		return unit, nil
 	}
 	return repository.GetFeeUnit(ctx)
 }
@@ -314,5 +464,9 @@ func (s *Service) RemindDueSoonBills(ctx context.Context) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	return repository.RemindDueSoonBills(ctx, s.todayUTC())
+	count, err := repository.RemindDueSoonBills(ctx, s.todayUTC())
+	if err == nil && count > 0 {
+		s.bumpCache(ctx)
+	}
+	return count, err
 }

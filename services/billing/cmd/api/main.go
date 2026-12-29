@@ -55,6 +55,20 @@ func run() error {
 	}
 	defer platform.CloseDBPool(pool)
 
+	redisClient, err := platform.NewRedisClient(ctx, cfg.RedisURL, logger)
+	if err != nil {
+		return err
+	}
+	redisCache := platform.NewRedisCache(redisClient, "billing", logger)
+	if redisClient != nil {
+		defer func() {
+			_ = redisClient.Close()
+		}()
+		logger.Info("billing redis cache and reminder lock enabled")
+	} else {
+		logger.Info("REDIS_URL not set; billing redis features disabled")
+	}
+
 	if cfg.InternalToken == "" {
 		logger.Warn("BILLING_INTERNAL_TOKEN is not set; internal API requests will be rejected")
 	}
@@ -68,11 +82,17 @@ func run() error {
 	property := propertyclient.New(cfg.PropertyBaseURL, cfg.PropertyInternalToken)
 	repository := postgres.New(pool, logger, cfg.QRBaseURL)
 	billingService := domain.NewService(repository, property, cfg.QRBaseURL)
+	if redisCache != nil {
+		billingService.SetCache(redisCache)
+	}
 
 	jobCtx, cancelJobs := context.WithCancel(ctx)
 	var reminderWG sync.WaitGroup
 	if cfg.ReminderEnabled {
 		runner := reminder.New(billingService, cfg.ReminderHour, logger)
+		if redisCache != nil {
+			runner.SetLocker(redisCache)
+		}
 		reminderWG.Add(1)
 		go func() {
 			defer reminderWG.Done()

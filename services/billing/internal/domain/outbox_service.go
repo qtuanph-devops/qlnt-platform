@@ -13,7 +13,12 @@ func (s *Service) UpdateFeeUnit(ctx context.Context, unit FeeUnit) (*FeeUnit, er
 		return nil, err
 	}
 	unit.ID = 1
-	return repository.UpdateFeeUnit(ctx, unit)
+	updated, err := repository.UpdateFeeUnit(ctx, unit)
+	if err != nil {
+		return nil, err
+	}
+	s.bumpCache(ctx)
+	return updated, nil
 }
 
 // PendingOutbox returns unpublished outbox events. The limit is clamped to a

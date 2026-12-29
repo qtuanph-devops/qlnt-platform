@@ -30,6 +30,7 @@ type Config struct {
 	BillingBaseURL        string
 	BillingInternalToken  string
 	OutboxPollInterval    time.Duration
+	RedisURL              string
 }
 
 // Load reads configuration from the environment and validates required values.
@@ -52,6 +53,7 @@ func Load() (*Config, error) {
 		BillingBaseURL:        trimBaseURL(envString("BILLING_BASE_URL", "")),
 		BillingInternalToken:  strings.TrimSpace(envString("BILLING_INTERNAL_TOKEN", "")),
 		OutboxPollInterval:    pollInterval,
+		RedisURL:              strings.TrimSpace(envString("REDIS_URL", "")),
 	}
 
 	missing := make([]string, 0, 5)

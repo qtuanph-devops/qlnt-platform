@@ -59,7 +59,11 @@ func (s *Service) AddUser(ctx context.Context, actor string, input ManualUserInp
 	}
 	// Activate only after Identity creation, projection, occupancy and Billing
 	// have succeeded. A failure before this point leaves the account inactive.
-	return s.identity.ActivateUser(ctx, actor, created.ID)
+	if err := s.identity.ActivateUser(ctx, actor, created.ID); err != nil {
+		return err
+	}
+	s.bumpCache(ctx)
+	return nil
 }
 
 // EditUser updates Identity, rewrites the projection and syncs occupancies. It
@@ -115,7 +119,11 @@ func (s *Service) EditUser(ctx context.Context, actor string, userID int64, inpu
 	}
 	updated.ApartmentNumbers = normalized.ApartmentNumbers
 
-	return s.syncResidentProperty(ctx, &updated, normalized.ApartmentNumbers)
+	if err := s.syncResidentProperty(ctx, &updated, normalized.ApartmentNumbers); err != nil {
+		return err
+	}
+	s.bumpCache(ctx)
+	return nil
 }
 
 // ActivateUser prepares the projection, occupancy and first-occupancy bills
@@ -137,7 +145,11 @@ func (s *Service) ActivateUser(ctx context.Context, actor string, userID int64) 
 	if err := s.syncResidentProperty(ctx, resident, resident.ApartmentNumbers); err != nil {
 		return err
 	}
-	return s.identity.ActivateUser(ctx, actor, userID)
+	if err := s.identity.ActivateUser(ctx, actor, userID); err != nil {
+		return err
+	}
+	s.bumpCache(ctx)
+	return nil
 }
 
 // DeactivateUser deactivates the Identity account first, then clears the
@@ -158,6 +170,7 @@ func (s *Service) DeactivateUser(ctx context.Context, actor string, userID int64
 	if _, err := s.property.SyncResidentApartments(ctx, resident.ID, []string{}); err != nil {
 		return &CleanupError{UserID: userID, Command: "deactivated", Err: err}
 	}
+	s.bumpCache(ctx)
 	return nil
 }
 
@@ -182,6 +195,7 @@ func (s *Service) DeleteUser(ctx context.Context, actor string, userID int64) er
 	if err := s.property.DeleteProjection(ctx, resident.ID); err != nil {
 		return &CleanupError{UserID: userID, Command: "deleted", Err: err}
 	}
+	s.bumpCache(ctx)
 	return nil
 }
 
@@ -221,6 +235,9 @@ func (s *Service) BatchActivate(ctx context.Context, actor string, ids []int64) 
 	wg.Wait()
 	sort.Slice(result.FailedIDs, func(i, j int) bool { return result.FailedIDs[i] < result.FailedIDs[j] })
 	result.Success = result.ActivatedCount > 0
+	if result.ActivatedCount > 0 {
+		s.bumpCache(ctx)
+	}
 	return result, nil
 }
 
@@ -260,6 +277,9 @@ func (s *Service) BatchDelete(ctx context.Context, actor string, ids []int64) (*
 	wg.Wait()
 	sort.Slice(result.FailedIDs, func(i, j int) bool { return result.FailedIDs[i] < result.FailedIDs[j] })
 	result.Success = len(result.FailedIDs) == 0
+	if result.DeletedCount > 0 {
+		s.bumpCache(ctx)
+	}
 	return result, nil
 }
 

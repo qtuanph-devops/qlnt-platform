@@ -2,8 +2,13 @@ package identity
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"sort"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -24,13 +29,15 @@ const (
 	MaxForgotPasswordAttempts = 3
 	// ForgotPasswordWindow is the username rate-limit window.
 	ForgotPasswordWindow = 15 * time.Minute
+	// defaultCacheTTL is how long epoch-versioned read entries stay in Redis.
+	defaultCacheTTL = 60 * time.Second
 )
 
 const dummyLoginPassword = "identity-login-dummy-password"
 
 const dateCreatedLayout = "02/01/2006"
 
-// Dependencies are the service ports. All are required.
+// Dependencies are the service ports. Cache is optional.
 type Dependencies struct {
 	Repository      Repository
 	Hasher          PasswordHasher
@@ -40,6 +47,7 @@ type Dependencies struct {
 	Mailer          Mailer
 	OTPGenerator    CodeGenerator
 	RegistrationIDs RegistrationIDGenerator
+	Cache           CacheStore
 	Now             func() time.Time
 }
 
@@ -53,6 +61,7 @@ type Service struct {
 	mailer          Mailer
 	otpGenerator    CodeGenerator
 	registrationIDs RegistrationIDGenerator
+	cache           CacheStore
 	dummyHash       string
 	now             func() time.Time
 }
@@ -94,9 +103,20 @@ func NewService(deps Dependencies) (*Service, error) {
 		mailer:          deps.Mailer,
 		otpGenerator:    deps.OTPGenerator,
 		registrationIDs: deps.RegistrationIDs,
+		cache:           deps.Cache,
 		dummyHash:       dummyHash,
 		now:             now,
 	}, nil
+}
+
+func (s *Service) cacheKey(ctx context.Context, suffix string) string {
+	return "v" + s.cache.Epoch(ctx) + ":" + suffix
+}
+
+func (s *Service) bumpCache(ctx context.Context) {
+	if s.cache != nil {
+		s.cache.BumpEpoch(ctx)
+	}
 }
 
 // Login verifies the credentials (by username or email) and returns a signed JWT.
@@ -136,6 +156,19 @@ func (s *Service) GetAccountByID(ctx context.Context, id int64) (*Account, error
 	if id <= 0 {
 		return nil, ErrNotFound
 	}
+	if s.cache != nil {
+		key := s.cacheKey(ctx, "acct:id:"+strconv.FormatInt(id, 10))
+		var cached Account
+		if s.cache.Get(ctx, key, &cached) {
+			return &cached, nil
+		}
+		account, err := s.repository.GetAccountByID(ctx, id)
+		if err != nil {
+			return nil, err
+		}
+		s.cache.Set(ctx, key, account, defaultCacheTTL)
+		return account, nil
+	}
 	return s.repository.GetAccountByID(ctx, id)
 }
 
@@ -145,11 +178,37 @@ func (s *Service) GetAccountByUsername(ctx context.Context, name string) (*Accou
 	if name == "" {
 		return nil, ErrNotFound
 	}
+	if s.cache != nil {
+		key := s.cacheKey(ctx, "acct:name:"+strings.ToLower(name))
+		var cached Account
+		if s.cache.Get(ctx, key, &cached) {
+			return &cached, nil
+		}
+		account, err := s.repository.GetAccountByUsername(ctx, name)
+		if err != nil {
+			return nil, err
+		}
+		s.cache.Set(ctx, key, account, defaultCacheTTL)
+		return account, nil
+	}
 	return s.repository.GetAccountByUsername(ctx, name)
 }
 
 // ListAccounts returns every account ordered by user ID.
 func (s *Service) ListAccounts(ctx context.Context) ([]Account, error) {
+	if s.cache != nil {
+		key := s.cacheKey(ctx, "acct:all")
+		var cached []Account
+		if s.cache.Get(ctx, key, &cached) {
+			return cached, nil
+		}
+		accounts, err := s.repository.ListAccounts(ctx)
+		if err != nil {
+			return nil, err
+		}
+		s.cache.Set(ctx, key, accounts, defaultCacheTTL)
+		return accounts, nil
+	}
 	return s.repository.ListAccounts(ctx)
 }
 
@@ -159,7 +218,7 @@ func (s *Service) ListUserSummaries(ctx context.Context, currentUsername string)
 	if err != nil {
 		return nil, err
 	}
-	accounts, err := s.repository.ListAccounts(ctx)
+	accounts, err := s.ListAccounts(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("list accounts: %w", err)
 	}
@@ -220,6 +279,7 @@ func (s *Service) CreateUser(ctx context.Context, input CreateUserInput) (*Accou
 	if err != nil {
 		return nil, err
 	}
+	s.bumpCache(ctx)
 	return account, nil
 }
 
@@ -294,6 +354,7 @@ func (s *Service) UpdateUser(ctx context.Context, id int64, input UpdateUserInpu
 	if err != nil {
 		return nil, err
 	}
+	s.bumpCache(ctx)
 	return account, nil
 }
 
@@ -337,6 +398,7 @@ func (s *Service) UpdateResident(ctx context.Context, id int64, input UpdateResi
 	if err != nil {
 		return nil, err
 	}
+	s.bumpCache(ctx)
 	return account, nil
 }
 
@@ -350,7 +412,19 @@ func (s *Service) DeleteOwnedUser(ctx context.Context, id int64) error {
 	if account.User.ResidentID == nil || account.Resident == nil {
 		return ErrNotFound
 	}
-	return s.repository.DeleteAccount(ctx, id)
+	if err := s.repository.DeleteAccount(ctx, id); err != nil {
+		return err
+	}
+	if s.cache != nil {
+		s.cache.Del(ctx,
+			s.cacheKey(ctx, "acct:id:"+strconv.FormatInt(id, 10)),
+			s.cacheKey(ctx, "acct:name:"+strings.ToLower(account.User.Name)),
+			s.cacheKey(ctx, "res:user:"+strconv.FormatInt(id, 10)),
+			s.cacheKey(ctx, "res:id:"+strconv.FormatInt(account.Resident.ID, 10)),
+		)
+	}
+	s.bumpCache(ctx)
+	return nil
 }
 
 // SetActivation enables or disables an account idempotently.
@@ -358,12 +432,21 @@ func (s *Service) SetActivation(ctx context.Context, id int64, active bool) erro
 	if id <= 0 {
 		return ErrNotFound
 	}
-	return s.repository.SetActivation(ctx, id, active)
+	if err := s.repository.SetActivation(ctx, id, active); err != nil {
+		return err
+	}
+	s.bumpCache(ctx)
+	return nil
 }
 
 // ChangePassword changes the password of the authenticated owner.
 func (s *Service) ChangePassword(ctx context.Context, subject string, input ChangePasswordInput) error {
-	account, err := s.GetAccountByUsername(ctx, subject)
+	subject = strings.TrimSpace(subject)
+	if subject == "" {
+		return ErrNotFound
+	}
+	// Always read from repository so PasswordHash (excluded from JSON cache) is loaded.
+	account, err := s.repository.GetAccountByUsername(ctx, subject)
 	if err != nil {
 		return err
 	}
@@ -384,11 +467,31 @@ func (s *Service) ChangePassword(ctx context.Context, subject string, input Chan
 	if _, err := s.repository.UpdateAccount(ctx, input.UserID, AccountUpdate{PasswordHash: &hash}); err != nil {
 		return err
 	}
+	s.bumpCache(ctx)
 	return nil
 }
 
 // ResidentForUser returns the resident of a user or ErrNotFound.
 func (s *Service) ResidentForUser(ctx context.Context, userID int64) (*Resident, error) {
+	if userID <= 0 {
+		return nil, ErrNotFound
+	}
+	if s.cache != nil {
+		key := s.cacheKey(ctx, "res:user:"+strconv.FormatInt(userID, 10))
+		var cached Resident
+		if s.cache.Get(ctx, key, &cached) {
+			return &cached, nil
+		}
+		account, err := s.GetAccountByID(ctx, userID)
+		if err != nil {
+			return nil, err
+		}
+		if account.Resident == nil {
+			return nil, ErrNotFound
+		}
+		s.cache.Set(ctx, key, account.Resident, defaultCacheTTL)
+		return account.Resident, nil
+	}
 	account, err := s.GetAccountByID(ctx, userID)
 	if err != nil {
 		return nil, err
@@ -404,6 +507,19 @@ func (s *Service) ResidentByID(ctx context.Context, id int64) (*Resident, error)
 	if id <= 0 {
 		return nil, ErrNotFound
 	}
+	if s.cache != nil {
+		key := s.cacheKey(ctx, "res:id:"+strconv.FormatInt(id, 10))
+		var cached Resident
+		if s.cache.Get(ctx, key, &cached) {
+			return &cached, nil
+		}
+		resident, err := s.repository.GetResidentByID(ctx, id)
+		if err != nil {
+			return nil, err
+		}
+		s.cache.Set(ctx, key, resident, defaultCacheTTL)
+		return resident, nil
+	}
 	return s.repository.GetResidentByID(ctx, id)
 }
 
@@ -417,6 +533,19 @@ func (s *Service) ListResidents(ctx context.Context, filter ResidentFilter) ([]R
 	if filter.Logic == "" {
 		filter.Logic = "AND"
 	}
+	if s.cache != nil {
+		key := s.cacheKey(ctx, "res:filter:"+hashCanonical(filter))
+		var cached []ResidentWithUser
+		if s.cache.Get(ctx, key, &cached) {
+			return cached, nil
+		}
+		rows, err := s.repository.ListResidents(ctx, filter)
+		if err != nil {
+			return nil, err
+		}
+		s.cache.Set(ctx, key, rows, defaultCacheTTL)
+		return rows, nil
+	}
 	return s.repository.ListResidents(ctx, filter)
 }
 
@@ -424,6 +553,22 @@ func (s *Service) ListResidents(ctx context.Context, filter ResidentFilter) ([]R
 func (s *Service) ResidentsByIDs(ctx context.Context, ids []int64) ([]Resident, error) {
 	if len(ids) == 0 {
 		return make([]Resident, 0), nil
+	}
+	if s.cache != nil {
+		sorted := make([]int64, len(ids))
+		copy(sorted, ids)
+		sort.Slice(sorted, func(i, j int) bool { return sorted[i] < sorted[j] })
+		key := s.cacheKey(ctx, "res:ids:"+hashCanonical(sorted))
+		var cached []Resident
+		if s.cache.Get(ctx, key, &cached) {
+			return cached, nil
+		}
+		rows, err := s.repository.GetResidentsByIDs(ctx, ids)
+		if err != nil {
+			return nil, err
+		}
+		s.cache.Set(ctx, key, rows, defaultCacheTTL)
+		return rows, nil
 	}
 	return s.repository.GetResidentsByIDs(ctx, ids)
 }
@@ -437,7 +582,7 @@ func (s *Service) EnsureAdmin(ctx context.Context, password string) (bool, error
 	if err != nil {
 		return false, fmt.Errorf("hash admin password: %w", err)
 	}
-	return s.repository.EnsureAdminAccount(ctx, NewAccount{
+	created, err := s.repository.EnsureAdminAccount(ctx, NewAccount{
 		Name:             SuperAdminUsername,
 		PasswordHash:     hash,
 		Role:             RoleAdmin,
@@ -448,6 +593,19 @@ func (s *Service) EnsureAdmin(ctx context.Context, password string) (bool, error
 		Phone:            stringPtr("0123456789"),
 		ApartmentNumbers: make([]string, 0),
 	})
+	if err == nil && created {
+		s.bumpCache(ctx)
+	}
+	return created, err
+}
+
+func hashCanonical(v any) string {
+	raw, err := json.Marshal(v)
+	if err != nil {
+		return "raw"
+	}
+	sum := sha256.Sum256(raw)
+	return hex.EncodeToString(sum[:8])
 }
 
 func (s *Service) checkUnique(ctx context.Context, name, email string) (ValidationErrors, error) {

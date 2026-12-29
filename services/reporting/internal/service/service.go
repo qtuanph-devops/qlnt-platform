@@ -16,12 +16,27 @@ import (
 // ErrInvalidInput marks malformed query parameters.
 var ErrInvalidInput = errors.New("invalid input")
 
+const (
+	reportCacheTTL   = 45 * time.Second
+	epochKeyIdentity = "identity:ver"
+	epochKeyProperty = "property:ver"
+	epochKeyBilling  = "billing:ver"
+)
+
+// Cache provides optional fail-open cross-service epoch-versioned caching.
+type Cache interface {
+	Epochs(ctx context.Context, keys ...string) string
+	Get(ctx context.Context, key string, dst any) bool
+	Set(ctx context.Context, key string, val any, ttl time.Duration)
+}
+
 // Service orchestrates read-only reporting and export queries across Identity,
 // Property and Billing.
 type Service struct {
 	identity IdentityAPI
 	property PropertyAPI
 	billing  BillingAPI
+	cache    Cache
 	now      func() time.Time
 }
 
@@ -33,6 +48,11 @@ func New(identity IdentityAPI, property PropertyAPI, billing BillingAPI) *Servic
 		billing:  billing,
 		now:      func() time.Time { return time.Now().UTC() },
 	}
+}
+
+// SetCache configures optional fail-open Redis caching.
+func (s *Service) SetCache(cache Cache) {
+	s.cache = cache
 }
 
 // RevenueReport aggregates bills and revenue, optionally filtered by date range
@@ -70,6 +90,15 @@ func (s *Service) RevenueReport(ctx context.Context, fromRaw, toRaw, groupByRaw 
 	}
 	if hasFrom && hasTo && fromDate.After(toDate) {
 		return nil, fmt.Errorf("%w: from must not be after to", ErrInvalidInput)
+	}
+
+	var cacheKey string
+	if s.cache != nil {
+		cacheKey = "v" + s.cache.Epochs(ctx, epochKeyBilling) + ":revenue:" + fromStr + ":" + toStr + ":" + groupBy
+		var cached RevenueReport
+		if s.cache.Get(ctx, cacheKey, &cached) {
+			return &cached, nil
+		}
 	}
 
 	bills, err := s.billing.ListBills(ctx)
@@ -203,7 +232,7 @@ func (s *Service) RevenueReport(ctx context.Context, fromRaw, toRaw, groupByRaw 
 		})
 	}
 
-	return &RevenueReport{
+	report := &RevenueReport{
 		From:          fromStr,
 		To:            toStr,
 		GroupBy:       groupBy,
@@ -217,11 +246,23 @@ func (s *Service) RevenueReport(ctx context.Context, fromRaw, toRaw, groupByRaw 
 		OverdueAmount: overdueAmt.StringFixed(2),
 		ByType:        typeSummaries,
 		ByPeriod:      periodSummaries,
-	}, nil
+	}
+	if s.cache != nil {
+		s.cache.Set(ctx, cacheKey, report, reportCacheTTL)
+	}
+	return report, nil
 }
 
 // ApartmentReport aggregates apartment occupancy, types, areas and floor totals.
 func (s *Service) ApartmentReport(ctx context.Context) (*ApartmentReport, error) {
+	var cacheKey string
+	if s.cache != nil {
+		cacheKey = "v" + s.cache.Epochs(ctx, epochKeyProperty) + ":apartments"
+		var cached ApartmentReport
+		if s.cache.Get(ctx, cacheKey, &cached) {
+			return &cached, nil
+		}
+	}
 	apartments, err := s.property.ListApartments(ctx)
 	if err != nil {
 		return nil, err
@@ -298,11 +339,22 @@ func (s *Service) ApartmentReport(ctx context.Context) (*ApartmentReport, error)
 		report.ByFloor = append(report.ByFloor, *floors[int32(f)])
 	}
 
+	if s.cache != nil {
+		s.cache.Set(ctx, cacheKey, report, reportCacheTTL)
+	}
 	return report, nil
 }
 
 // OverviewReport returns an admin dashboard snapshot across Identity, Property and Billing.
 func (s *Service) OverviewReport(ctx context.Context) (*OverviewReport, error) {
+	var cacheKey string
+	if s.cache != nil {
+		cacheKey = "v" + s.cache.Epochs(ctx, epochKeyIdentity, epochKeyProperty, epochKeyBilling) + ":overview"
+		var cached OverviewReport
+		if s.cache.Get(ctx, cacheKey, &cached) {
+			return &cached, nil
+		}
+	}
 	childCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
@@ -381,6 +433,9 @@ func (s *Service) OverviewReport(ctx context.Context) (*OverviewReport, error) {
 	out.Billing.UnpaidAmount = revReport.UnpaidAmount
 	out.Billing.OverdueAmount = revReport.OverdueAmount
 
+	if s.cache != nil {
+		s.cache.Set(ctx, cacheKey, out, reportCacheTTL)
+	}
 	return out, nil
 }
 

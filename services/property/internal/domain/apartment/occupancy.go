@@ -1,6 +1,9 @@
 package apartment
 
-import "context"
+import (
+	"context"
+	"strconv"
+)
 
 // ResidentView is the resident shape expected by the admin apartment residents
 // endpoint. Nullable projection columns stay pointers so handlers can preserve
@@ -26,6 +29,19 @@ func (s *Service) ListResidents(ctx context.Context, apartmentID int64) ([]Resid
 	if err != nil {
 		return nil, err
 	}
+	if s.cache != nil {
+		key := s.cacheKey(ctx, "apt:residents:"+strconv.FormatInt(apartmentID, 10))
+		var cached []ResidentView
+		if s.cache.Get(ctx, key, &cached) {
+			return cached, nil
+		}
+		rows, err := repository.ListResidents(ctx, apartmentID)
+		if err != nil {
+			return nil, err
+		}
+		s.cache.Set(ctx, key, rows, defaultCacheTTL)
+		return rows, nil
+	}
 	return repository.ListResidents(ctx, apartmentID)
 }
 
@@ -42,7 +58,11 @@ func (s *Service) SetStatus(ctx context.Context, id int64, status string) error 
 	if !IsValidStatus(status) {
 		return ErrInvalidStatus
 	}
-	return repository.SetStatus(ctx, id, status)
+	if err := repository.SetStatus(ctx, id, status); err != nil {
+		return err
+	}
+	s.bumpCache(ctx)
+	return nil
 }
 
 // UpdateStatusByIDs updates the status of the given apartments and returns the
@@ -61,7 +81,12 @@ func (s *Service) UpdateStatusByIDs(ctx context.Context, ids []int64, status str
 	if !IsValidStatus(status) {
 		return 0, ErrInvalidStatus
 	}
-	return repository.UpdateStatusByIDs(ctx, ids, status)
+	updated, err := repository.UpdateStatusByIDs(ctx, ids, status)
+	if err != nil {
+		return 0, err
+	}
+	s.bumpCache(ctx)
+	return updated, nil
 }
 
 // ListOccupantIDs returns the active resident IDs of an apartment. It is used
