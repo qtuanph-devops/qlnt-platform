@@ -50,6 +50,19 @@ func run() error {
 	}
 	defer platform.CloseDBPool(pool)
 
+	redisClient, err := platform.NewRedisClient(ctx, cfg.RedisURL, logger)
+	if err != nil {
+		return err
+	}
+	if redisClient != nil {
+		defer func() {
+			_ = redisClient.Close()
+		}()
+		logger.Info("property redis cache enabled")
+	} else {
+		logger.Info("REDIS_URL not set; property redis cache disabled")
+	}
+
 	if cfg.InternalToken == "" {
 		logger.Warn("PROPERTY_INTERNAL_TOKEN is not set; internal API requests will be rejected")
 	}
@@ -63,6 +76,7 @@ func run() error {
 		Logger:    logger,
 		JWTKey:    jwtKey,
 		Validator: platform.NewValidator(),
+		Cache:     platform.NewRedisCache(redisClient, "property", logger),
 	})
 
 	server := &http.Server{

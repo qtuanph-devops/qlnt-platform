@@ -81,6 +81,7 @@ func run() error {
 		Mailer:          security.NewSMTPMailer(smtpConfig(cfg)),
 		OTPGenerator:    security.NewOTPGenerator(),
 		RegistrationIDs: security.NewRegistrationIDGenerator(),
+		Cache:           stores.Cache,
 	})
 	if err != nil {
 		return err

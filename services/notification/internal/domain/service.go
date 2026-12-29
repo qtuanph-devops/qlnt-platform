@@ -12,11 +12,27 @@ import (
 // BatchSelectionTTL is how long an admin batch selection stays valid.
 const BatchSelectionTTL = 30 * time.Minute
 
+const (
+	inboxCacheTTL      = 30 * time.Second
+	manualListCacheTTL = 30 * time.Second
+	userResCacheTTL    = 60 * time.Second
+	manualListCacheKey = "manual-list"
+)
+
+// Cache provides optional fail-open Redis caching.
+type Cache interface {
+	Get(ctx context.Context, key string, dst any) bool
+	Set(ctx context.Context, key string, val any, ttl time.Duration)
+	Del(ctx context.Context, keys ...string)
+	GetEpoch(ctx context.Context, fullKey string) string
+}
+
 // Service applies notification rules on top of a Store and the Identity
 // client.
 type Service struct {
 	store    Store
 	identity IdentityClient
+	cache    Cache
 	now      func() time.Time
 }
 
@@ -26,6 +42,33 @@ func NewService(store Store, identity IdentityClient) *Service {
 		store:    store,
 		identity: identity,
 		now:      func() time.Time { return time.Now().UTC() },
+	}
+}
+
+// SetCache configures optional fail-open Redis caching.
+func (s *Service) SetCache(cache Cache) {
+	s.cache = cache
+}
+
+func inboxKey(residentID int64) string {
+	return "inbox:" + strconv.FormatInt(residentID, 10)
+}
+
+func (s *Service) invalidateInboxes(ctx context.Context, residentIDs []int64, includeManual bool) {
+	if s.cache == nil {
+		return
+	}
+	keys := make([]string, 0, len(residentIDs)+1)
+	if includeManual {
+		keys = append(keys, manualListCacheKey)
+	}
+	for _, id := range residentIDs {
+		if id > 0 {
+			keys = append(keys, inboxKey(id))
+		}
+	}
+	if len(keys) > 0 {
+		s.cache.Del(ctx, keys...)
 	}
 }
 
@@ -57,6 +100,13 @@ func (s *Service) Check(ctx context.Context, username string) (CheckResult, erro
 		return result, nil
 	}
 
+	if s.cache != nil {
+		var cached CheckResult
+		if s.cache.Get(ctx, inboxKey(*residentID), &cached) {
+			return cached, nil
+		}
+	}
+
 	notifications, err := store.ListByResident(ctx, *residentID)
 	if err != nil {
 		return CheckResult{}, fmt.Errorf("list resident notifications: %w", err)
@@ -69,6 +119,9 @@ func (s *Service) Check(ctx context.Context, username string) (CheckResult, erro
 		result.Unread = append(result.Unread, item)
 	}
 	result.Count = len(result.Unread)
+	if s.cache != nil {
+		s.cache.Set(ctx, inboxKey(*residentID), result, inboxCacheTTL)
+	}
 	return result, nil
 }
 
@@ -82,7 +135,11 @@ func (s *Service) MarkAllRead(ctx context.Context, username string) error {
 	if err != nil {
 		return err
 	}
-	return store.MarkAllRead(ctx, residentID)
+	if err := store.MarkAllRead(ctx, residentID); err != nil {
+		return err
+	}
+	s.invalidateInboxes(ctx, []int64{residentID}, false)
+	return nil
 }
 
 // MarkRead marks one owned notification as read.
@@ -98,7 +155,11 @@ func (s *Service) MarkRead(ctx context.Context, username string, notificationID 
 	if err != nil {
 		return err
 	}
-	return store.MarkRead(ctx, notificationID, residentID)
+	if err := store.MarkRead(ctx, notificationID, residentID); err != nil {
+		return err
+	}
+	s.invalidateInboxes(ctx, []int64{residentID}, false)
+	return nil
 }
 
 // Delete removes one owned notification.
@@ -114,7 +175,11 @@ func (s *Service) Delete(ctx context.Context, username string, notificationID in
 	if err != nil {
 		return err
 	}
-	return store.Delete(ctx, notificationID, residentID)
+	if err := store.Delete(ctx, notificationID, residentID); err != nil {
+		return err
+	}
+	s.invalidateInboxes(ctx, []int64{residentID}, false)
+	return nil
 }
 
 // SendManual creates one notification per selected resident and records the
@@ -170,6 +235,7 @@ func (s *Service) SendManual(ctx context.Context, input SendManualInput) (SendMa
 	if _, err := store.CreateManual(ctx, message, residentIDs); err != nil {
 		return SendManualResult{}, fmt.Errorf("create manual notification: %w", err)
 	}
+	s.invalidateInboxes(ctx, residentIDs, true)
 	return result, nil
 }
 
@@ -213,12 +279,21 @@ func (s *Service) ListManual(ctx context.Context) ([]ManualNotification, error) 
 	if err != nil {
 		return nil, err
 	}
+	if s.cache != nil {
+		var cached []ManualNotification
+		if s.cache.Get(ctx, manualListCacheKey, &cached) {
+			return cached, nil
+		}
+	}
 	items, err := store.ListManual(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("list manual notifications: %w", err)
 	}
 	if items == nil {
 		items = make([]ManualNotification, 0)
+	}
+	if s.cache != nil {
+		s.cache.Set(ctx, manualListCacheKey, items, manualListCacheTTL)
 	}
 	return items, nil
 }
@@ -277,6 +352,7 @@ func (s *Service) SendBatch(ctx context.Context, adminUsername, message string) 
 	if err := store.CompleteBatch(ctx, *batch, message, residentIDs, s.now().UTC()); err != nil {
 		return BatchResult{}, fmt.Errorf("complete notification batch: %w", err)
 	}
+	s.invalidateInboxes(ctx, residentIDs, true)
 	return BatchResult{
 		SuccessCount: len(residentIDs),
 		FailedUsers:  failedUsers,
@@ -308,6 +384,9 @@ func (s *Service) CreateInternal(ctx context.Context, input CreateNotificationIn
 	if err != nil {
 		return Notification{}, false, fmt.Errorf("create notification: %w", err)
 	}
+	if created {
+		s.invalidateInboxes(ctx, []int64{input.ResidentID}, false)
+	}
 	return item, created, nil
 }
 
@@ -333,17 +412,38 @@ func (s *Service) resolveResidentID(ctx context.Context, username string) (*int6
 		return nil, ErrIdentityUnavailable
 	}
 
+	var cacheKey string
+	if s.cache != nil {
+		cacheKey = "user-res:v" + s.cache.GetEpoch(ctx, "identity:ver") + ":" + strings.ToLower(username)
+		var cachedID int64
+		if s.cache.Get(ctx, cacheKey, &cachedID) {
+			if cachedID <= 0 {
+				return nil, nil
+			}
+			return &cachedID, nil
+		}
+	}
+
 	user, err := s.identity.FindUserByUsername(ctx, username)
 	if err != nil {
 		if errors.Is(err, ErrUserNotFound) {
+			if s.cache != nil {
+				s.cache.Set(ctx, cacheKey, int64(0), userResCacheTTL)
+			}
 			return nil, nil
 		}
 		return nil, fmt.Errorf("resolve user %q: %w", username, err)
 	}
 	if user == nil || user.ResidentID == nil || *user.ResidentID <= 0 {
+		if s.cache != nil {
+			s.cache.Set(ctx, cacheKey, int64(0), userResCacheTTL)
+		}
 		return nil, nil
 	}
 	residentID := *user.ResidentID
+	if s.cache != nil {
+		s.cache.Set(ctx, cacheKey, residentID, userResCacheTTL)
+	}
 	return &residentID, nil
 }
 

@@ -1,6 +1,9 @@
 package apartment
 
-import "context"
+import (
+	"context"
+	"strconv"
+)
 
 // CreateInput is the write model for creating an apartment.
 //
@@ -33,6 +36,19 @@ func (s *Service) GetByID(ctx context.Context, id int64) (*Apartment, error) {
 	if err != nil {
 		return nil, err
 	}
+	if s.cache != nil {
+		key := s.cacheKey(ctx, "apt:id:"+strconv.FormatInt(id, 10))
+		var cached Apartment
+		if s.cache.Get(ctx, key, &cached) {
+			return &cached, nil
+		}
+		item, err := repository.GetByID(ctx, id)
+		if err != nil {
+			return nil, err
+		}
+		s.cache.Set(ctx, key, item, defaultCacheTTL)
+		return item, nil
+	}
 	return repository.GetByID(ctx, id)
 }
 
@@ -42,6 +58,19 @@ func (s *Service) GetByNumber(ctx context.Context, number string) (*Apartment, e
 	repository, err := s.repositoryOrError()
 	if err != nil {
 		return nil, err
+	}
+	if s.cache != nil {
+		key := s.cacheKey(ctx, "apt:num:"+number)
+		var cached Apartment
+		if s.cache.Get(ctx, key, &cached) {
+			return &cached, nil
+		}
+		item, err := repository.GetByNumber(ctx, number)
+		if err != nil {
+			return nil, err
+		}
+		s.cache.Set(ctx, key, item, defaultCacheTTL)
+		return item, nil
 	}
 	return repository.GetByNumber(ctx, number)
 }
@@ -53,6 +82,19 @@ func (s *Service) ListAll(ctx context.Context) ([]Apartment, error) {
 	if err != nil {
 		return nil, err
 	}
+	if s.cache != nil {
+		key := s.cacheKey(ctx, "apt:all")
+		var cached []Apartment
+		if s.cache.Get(ctx, key, &cached) {
+			return cached, nil
+		}
+		items, err := repository.ListAll(ctx)
+		if err != nil {
+			return nil, err
+		}
+		s.cache.Set(ctx, key, items, defaultCacheTTL)
+		return items, nil
+	}
 	return repository.ListAll(ctx)
 }
 
@@ -62,7 +104,12 @@ func (s *Service) Create(ctx context.Context, input CreateInput) (*Apartment, er
 	if err != nil {
 		return nil, err
 	}
-	return repository.Create(ctx, input)
+	created, err := repository.Create(ctx, input)
+	if err != nil {
+		return nil, err
+	}
+	s.bumpCache(ctx)
+	return created, nil
 }
 
 // Update edits an apartment found by apartment number, matching the core.
@@ -71,7 +118,11 @@ func (s *Service) Update(ctx context.Context, input UpdateInput) error {
 	if err != nil {
 		return err
 	}
-	return repository.Update(ctx, input)
+	if err := repository.Update(ctx, input); err != nil {
+		return err
+	}
+	s.bumpCache(ctx)
+	return nil
 }
 
 // Delete removes an apartment. It is idempotent and does not fail when the
@@ -81,5 +132,15 @@ func (s *Service) Delete(ctx context.Context, id int64) error {
 	if err != nil {
 		return err
 	}
-	return repository.Delete(ctx, id)
+	if err := repository.Delete(ctx, id); err != nil {
+		return err
+	}
+	if s.cache != nil {
+		s.cache.Del(ctx,
+			s.cacheKey(ctx, "apt:id:"+strconv.FormatInt(id, 10)),
+			s.cacheKey(ctx, "apt:residents:"+strconv.FormatInt(id, 10)),
+		)
+	}
+	s.bumpCache(ctx)
+	return nil
 }

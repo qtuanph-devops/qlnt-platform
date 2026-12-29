@@ -24,6 +24,15 @@ func (s *Service) ApartmentDetail(ctx context.Context, username, apartmentNumber
 		return nil, fmt.Errorf("%w: missing jwt subject", ErrForbidden)
 	}
 
+	var cacheKey string
+	if s.cache != nil {
+		cacheKey = s.cacheKey(ctx, "apt-detail:"+strings.ToLower(subject)+":"+number)
+		var cached ApartmentDetail
+		if s.cache.Get(ctx, cacheKey, &cached) {
+			return &cached, nil
+		}
+	}
+
 	resident, err := s.residentByUsername(ctx, subject)
 	if err != nil {
 		return nil, err
@@ -113,7 +122,7 @@ func (s *Service) ApartmentDetail(ctx context.Context, username, apartmentNumber
 	if authorizedBills == nil {
 		authorizedBills = []model.Bill{}
 	}
-	return &ApartmentDetail{
+	detail := &ApartmentDetail{
 		Apartment: ApartmentDetailApartment{
 			Apartment:   *apartment,
 			BillIDs:     billIDs,
@@ -121,7 +130,11 @@ func (s *Service) ApartmentDetail(ctx context.Context, username, apartmentNumber
 		},
 		Bills:     authorizedBills,
 		Residents: residentViews,
-	}, nil
+	}
+	if s.cache != nil {
+		s.cache.Set(ctx, cacheKey, detail, aptDetailCacheTTL)
+	}
+	return detail, nil
 }
 
 // residentByUsername resolves the JWT subject to the caller's resident. A
@@ -186,6 +199,14 @@ func (s *Service) authorizedApartment(
 
 // FilterResidents returns public resident rows.
 func (s *Service) FilterResidents(ctx context.Context, query ResidentFilterQuery) ([]ResidentView, error) {
+	var cacheKey string
+	if s.cache != nil {
+		cacheKey = s.cacheKey(ctx, "filter-res:"+hashQuery(query))
+		var cached []ResidentView
+		if s.cache.Get(ctx, cacheKey, &cached) {
+			return cached, nil
+		}
+	}
 	residents, err := s.filterResidents(ctx, query)
 	if err != nil {
 		return nil, err
@@ -194,11 +215,22 @@ func (s *Service) FilterResidents(ctx context.Context, query ResidentFilterQuery
 	for _, resident := range residents {
 		views = append(views, toResidentView(resident))
 	}
+	if s.cache != nil {
+		s.cache.Set(ctx, cacheKey, views, residentFilterTTL)
+	}
 	return views, nil
 }
 
 // AdminFilterResidents returns admin rows enriched with the owning user.
 func (s *Service) AdminFilterResidents(ctx context.Context, query ResidentFilterQuery) ([]AdminResidentView, error) {
+	var cacheKey string
+	if s.cache != nil {
+		cacheKey = s.cacheKey(ctx, "admin-filter-res:"+hashQuery(query))
+		var cached []AdminResidentView
+		if s.cache.Get(ctx, cacheKey, &cached) {
+			return cached, nil
+		}
+	}
 	childCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
@@ -259,6 +291,9 @@ func (s *Service) AdminFilterResidents(ctx context.Context, query ResidentFilter
 			Role:             &role,
 			Activation:       &activation,
 		})
+	}
+	if s.cache != nil {
+		s.cache.Set(ctx, cacheKey, views, residentFilterTTL)
 	}
 	return views, nil
 }

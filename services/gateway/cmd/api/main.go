@@ -50,14 +50,35 @@ func run() error {
 		return err
 	}
 
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+
+	redisClient, err := platform.NewRedisClient(ctx, cfg.RedisURL, logger)
+	if err != nil {
+		return err
+	}
+	if redisClient != nil {
+		defer func() {
+			_ = redisClient.Close()
+		}()
+		logger.Info("gateway redis rate limiter enabled",
+			"api_limit", cfg.RateLimitAPI,
+			"auth_limit", cfg.RateLimitAuth,
+			"window", cfg.RateLimitWindow.String(),
+		)
+	} else {
+		logger.Info("REDIS_URL not set; gateway rate limiter disabled")
+	}
+
 	if os.Getenv("GIN_MODE") == "" {
 		gin.SetMode(gin.ReleaseMode)
 	}
 
 	router := httpapi.NewRouter(httpapi.Dependencies{
-		Config:   cfg,
-		Logger:   logger,
-		Upstream: handler,
+		Config:      cfg,
+		Logger:      logger,
+		Upstream:    handler,
+		RateLimiter: platform.NewRedisRateLimiter(redisClient),
 	})
 
 	server := &http.Server{
@@ -68,9 +89,6 @@ func run() error {
 		WriteTimeout:      cfg.GatewayTimeout + 15*time.Second,
 		IdleTimeout:       60 * time.Second,
 	}
-
-	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
-	defer stop()
 
 	serverErr := make(chan error, 1)
 	go func() {

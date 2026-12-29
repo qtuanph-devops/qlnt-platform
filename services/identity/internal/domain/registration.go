@@ -114,6 +114,7 @@ func (s *Service) VerifyRegistrationOTP(ctx context.Context, registrationID, otp
 	}
 
 	_ = s.registrations.Delete(ctx, registrationID)
+	s.bumpCache(ctx)
 	return nil
 }
 
@@ -192,6 +193,7 @@ func (s *Service) ResetPassword(ctx context.Context, input ResetPasswordInput) e
 	if _, err := s.repository.UpdateAccount(ctx, account.User.ID, AccountUpdate{PasswordHash: &hash}); err != nil {
 		return err
 	}
+	s.bumpCache(ctx)
 	return nil
 }
 

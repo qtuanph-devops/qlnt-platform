@@ -3,17 +3,46 @@ package occupancy
 import (
 	"context"
 	"fmt"
+	"sort"
+	"strconv"
 	"strings"
+	"time"
 )
+
+const defaultCacheTTL = 90 * time.Second
+
+// Cache provides optional fail-open epoch-versioned caching.
+type Cache interface {
+	Epoch(ctx context.Context) string
+	BumpEpoch(ctx context.Context)
+	Get(ctx context.Context, key string, dst any) bool
+	Set(ctx context.Context, key string, val any, ttl time.Duration)
+}
 
 // Service applies occupancy business rules on top of a Repository.
 type Service struct {
 	repository Repository
+	cache      Cache
 }
 
 // NewService creates an occupancy service.
 func NewService(repository Repository) *Service {
 	return &Service{repository: repository}
+}
+
+// SetCache configures optional fail-open Redis caching.
+func (s *Service) SetCache(cache Cache) {
+	s.cache = cache
+}
+
+func (s *Service) cacheKey(ctx context.Context, suffix string) string {
+	return "v" + s.cache.Epoch(ctx) + ":" + suffix
+}
+
+func (s *Service) bumpCache(ctx context.Context) {
+	if s.cache != nil {
+		s.cache.BumpEpoch(ctx)
+	}
 }
 
 func (s *Service) repositoryOrError() (Repository, error) {
@@ -32,6 +61,19 @@ func (s *Service) GetApartment(ctx context.Context, id int64) (*Apartment, error
 	if id <= 0 {
 		return nil, ErrApartmentNotFound
 	}
+	if s.cache != nil {
+		key := s.cacheKey(ctx, "occ:apt:id:"+strconv.FormatInt(id, 10))
+		var cached Apartment
+		if s.cache.Get(ctx, key, &cached) {
+			return &cached, nil
+		}
+		item, err := repository.GetApartment(ctx, id)
+		if err != nil {
+			return nil, err
+		}
+		s.cache.Set(ctx, key, item, defaultCacheTTL)
+		return item, nil
+	}
 	return repository.GetApartment(ctx, id)
 }
 
@@ -44,6 +86,19 @@ func (s *Service) GetApartmentByNumber(ctx context.Context, number string) (*Apa
 	if number == "" {
 		return nil, ErrApartmentNotFound
 	}
+	if s.cache != nil {
+		key := s.cacheKey(ctx, "occ:apt:num:"+number)
+		var cached Apartment
+		if s.cache.Get(ctx, key, &cached) {
+			return &cached, nil
+		}
+		item, err := repository.GetApartmentByNumber(ctx, number)
+		if err != nil {
+			return nil, err
+		}
+		s.cache.Set(ctx, key, item, defaultCacheTTL)
+		return item, nil
+	}
 	return repository.GetApartmentByNumber(ctx, number)
 }
 
@@ -54,6 +109,19 @@ func (s *Service) ListApartments(ctx context.Context) ([]Apartment, error) {
 	repository, err := s.repositoryOrError()
 	if err != nil {
 		return nil, err
+	}
+	if s.cache != nil {
+		key := s.cacheKey(ctx, "occ:apt:all")
+		var cached []Apartment
+		if s.cache.Get(ctx, key, &cached) {
+			return cached, nil
+		}
+		items, err := repository.ListApartments(ctx)
+		if err != nil {
+			return nil, err
+		}
+		s.cache.Set(ctx, key, items, defaultCacheTTL)
+		return items, nil
 	}
 	return repository.ListApartments(ctx)
 }
@@ -68,6 +136,28 @@ func (s *Service) ListApartmentsByFloors(ctx context.Context, floors []int32) ([
 	if len(floors) == 0 {
 		return make([]Apartment, 0), nil
 	}
+	if s.cache != nil {
+		sorted := make([]int, len(floors))
+		for i, f := range floors {
+			sorted[i] = int(f)
+		}
+		sort.Ints(sorted)
+		parts := make([]string, len(sorted))
+		for i, f := range sorted {
+			parts[i] = strconv.Itoa(f)
+		}
+		key := s.cacheKey(ctx, "occ:apt:floors:"+strings.Join(parts, ","))
+		var cached []Apartment
+		if s.cache.Get(ctx, key, &cached) {
+			return cached, nil
+		}
+		items, err := repository.ListApartmentsByFloors(ctx, floors)
+		if err != nil {
+			return nil, err
+		}
+		s.cache.Set(ctx, key, items, defaultCacheTTL)
+		return items, nil
+	}
 	return repository.ListApartmentsByFloors(ctx, floors)
 }
 
@@ -80,6 +170,19 @@ func (s *Service) ListOccupants(ctx context.Context, apartmentID int64) ([]Occup
 	}
 	if apartmentID <= 0 {
 		return nil, ErrApartmentNotFound
+	}
+	if s.cache != nil {
+		key := s.cacheKey(ctx, "occ:list:"+strconv.FormatInt(apartmentID, 10))
+		var cached []Occupant
+		if s.cache.Get(ctx, key, &cached) {
+			return cached, nil
+		}
+		items, err := repository.ListOccupants(ctx, apartmentID)
+		if err != nil {
+			return nil, err
+		}
+		s.cache.Set(ctx, key, items, defaultCacheTTL)
+		return items, nil
 	}
 	return repository.ListOccupants(ctx, apartmentID)
 }
@@ -98,7 +201,12 @@ func (s *Service) Assign(ctx context.Context, apartmentID, residentID int64, req
 	if residentID <= 0 {
 		return AssignResult{}, ErrInvalidResidentID
 	}
-	return repository.Assign(ctx, apartmentID, residentID, requestID)
+	res, err := repository.Assign(ctx, apartmentID, residentID, requestID)
+	if err != nil {
+		return AssignResult{}, err
+	}
+	s.bumpCache(ctx)
+	return res, nil
 }
 
 // Remove ends a resident's occupancy. It is idempotent: removing again when
@@ -114,7 +222,12 @@ func (s *Service) Remove(ctx context.Context, apartmentID, residentID int64) (Re
 	if residentID <= 0 {
 		return RemoveResult{}, ErrInvalidResidentID
 	}
-	return repository.Remove(ctx, apartmentID, residentID)
+	res, err := repository.Remove(ctx, apartmentID, residentID)
+	if err != nil {
+		return RemoveResult{}, err
+	}
+	s.bumpCache(ctx)
+	return res, nil
 }
 
 // ListResidentApartments returns apartments where the resident is active,
@@ -126,6 +239,19 @@ func (s *Service) ListResidentApartments(ctx context.Context, residentID int64) 
 	}
 	if residentID <= 0 {
 		return nil, ErrResidentNotFound
+	}
+	if s.cache != nil {
+		key := s.cacheKey(ctx, "occ:res:"+strconv.FormatInt(residentID, 10))
+		var cached []ResidentApartment
+		if s.cache.Get(ctx, key, &cached) {
+			return cached, nil
+		}
+		items, err := repository.ListResidentApartments(ctx, residentID)
+		if err != nil {
+			return nil, err
+		}
+		s.cache.Set(ctx, key, items, defaultCacheTTL)
+		return items, nil
 	}
 	return repository.ListResidentApartments(ctx, residentID)
 }
@@ -141,7 +267,12 @@ func (s *Service) SyncResidentApartments(ctx context.Context, residentID int64, 
 	if residentID <= 0 {
 		return SyncResult{}, ErrResidentNotFound
 	}
-	return repository.SyncResidentApartments(ctx, residentID, apartmentNumbers)
+	res, err := repository.SyncResidentApartments(ctx, residentID, apartmentNumbers)
+	if err != nil {
+		return SyncResult{}, err
+	}
+	s.bumpCache(ctx)
+	return res, nil
 }
 
 // MarkBillingComplete acknowledges that billing created the initial bills for
@@ -158,7 +289,11 @@ func (s *Service) MarkBillingComplete(ctx context.Context, residentID int64, apa
 	if strings.TrimSpace(apartmentNumber) == "" {
 		return ErrApartmentNotFound
 	}
-	return repository.MarkBillingComplete(ctx, residentID, apartmentNumber)
+	if err := repository.MarkBillingComplete(ctx, residentID, apartmentNumber); err != nil {
+		return err
+	}
+	s.bumpCache(ctx)
+	return nil
 }
 
 // UpsertProjection upserts the resident read model. The projection residentId
@@ -177,7 +312,11 @@ func (s *Service) UpsertProjection(ctx context.Context, residentID int64, projec
 	if strings.TrimSpace(projection.FullName) == "" {
 		return fmt.Errorf("%w: fullName is required", ErrInvalidProjection)
 	}
-	return repository.UpsertProjection(ctx, projection)
+	if err := repository.UpsertProjection(ctx, projection); err != nil {
+		return err
+	}
+	s.bumpCache(ctx)
+	return nil
 }
 
 // DeleteProjection removes the resident read model if present. It is
@@ -190,5 +329,9 @@ func (s *Service) DeleteProjection(ctx context.Context, residentID int64) error 
 	if residentID <= 0 {
 		return nil
 	}
-	return repository.DeleteProjection(ctx, residentID)
+	if err := repository.DeleteProjection(ctx, residentID); err != nil {
+		return err
+	}
+	s.bumpCache(ctx)
+	return nil
 }

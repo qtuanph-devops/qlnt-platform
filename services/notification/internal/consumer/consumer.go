@@ -31,6 +31,11 @@ type DeadLetterStore interface {
 	RecordDeadLetter(ctx context.Context, deadLetter domain.DeadLetter) error
 }
 
+// Locker prevents multiple replicas from polling the outbox simultaneously.
+type Locker interface {
+	TryLock(ctx context.Context, key string, ttl time.Duration) bool
+}
+
 // Options configures the outbox worker.
 type Options struct {
 	PollInterval time.Duration
@@ -39,6 +44,7 @@ type Options struct {
 	Limit        int
 	MaxAttempts  int
 	DeadLetters  DeadLetterStore
+	Locker       Locker
 	Logger       *slog.Logger
 }
 
@@ -49,6 +55,7 @@ type Worker struct {
 	outbox       domain.BillingOutboxClient
 	processor    EventProcessor
 	deadLetters  DeadLetterStore
+	locker       Locker
 	pollInterval time.Duration
 	limit        int
 	maxAttempts  int
@@ -84,6 +91,7 @@ func New(outbox domain.BillingOutboxClient, processor EventProcessor, options Op
 		outbox:       outbox,
 		processor:    processor,
 		deadLetters:  options.DeadLetters,
+		locker:       options.Locker,
 		pollInterval: options.PollInterval,
 		limit:        options.Limit,
 		maxAttempts:  options.MaxAttempts,
@@ -127,6 +135,15 @@ func (w *Worker) Run(ctx context.Context) {
 }
 
 func (w *Worker) poll(ctx context.Context) error {
+	if w.locker != nil {
+		ttl := w.pollInterval * 3 / 4
+		if ttl < 500*time.Millisecond {
+			ttl = 500 * time.Millisecond
+		}
+		if !w.locker.TryLock(ctx, "lock:outbox-poll", ttl) {
+			return nil
+		}
+	}
 	envelopes, err := w.outbox.PendingEvents(ctx, w.limit)
 	if err != nil {
 		return fmt.Errorf("fetch billing outbox: %w", err)
